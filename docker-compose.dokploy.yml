@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ereader
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ereader
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ereader']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ereader:${POSTGRES_PASSWORD}@postgres:5432/ereader
+      COOKIE_SECRET: ${COOKIE_SECRET}
+      PORT: 3001
+      NODE_ENV: production
+      BLOB_STORAGE_DIR: /data/blobs
+      WEB_ORIGIN: ${WEB_ORIGIN}
+    volumes:
+      - blob_data:/data/blobs
+    # No host port published, no Caddy here — Dokploy's own Traefik proxy
+    # joins this compose network directly and handles TLS/domain routing.
+    # In Dokploy: point the domain at this service, container port 3001.
+
+volumes:
+  postgres_data:
+  blob_data:
