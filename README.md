@@ -13,7 +13,8 @@ A modern, beautiful, distraction-free ebook reader. Started as a local-first Ele
 **Phase B: self-hosted backend — auth + metadata sync API — done and verified working.**
 **Phase C: file (blob) sync — done and verified working.**
 **Phase D: PWA web client — done and verified working.**
-**Phase E (next): desktop sync integration — wiring the desktop app into the backend Phases B-D built.**
+**Phase E: desktop sync integration — done and verified working.**
+**Phase F (next): production hardening & VPS deploy.**
 
 - Library: grid/list view, search, sort, drag-and-drop import, native file picker, continue-reading rail, empty states
 - PDF reader: virtualized continuous-scroll rendering via pdf.js, native text selection via a real pdf.js text layer, auto-hiding immersive chrome, progress bar, optional two-page spread mode (toggle in the top bar, or set as default in Settings) that pairs pages like an open book with the cover shown alone
@@ -25,7 +26,8 @@ A modern, beautiful, distraction-free ebook reader. Started as a local-first Ele
 - SQLite database (books, reading_progress, bookmarks, annotations, shelves) via drizzle-orm + better-sqlite3
 - Secure Electron defaults: context isolation, sandboxed preload, no node integration, CSP, `book://`/`cover://` custom protocols (no raw filesystem paths ever cross into the renderer)
 - Self-hosted sync backend (`apps/server`): email/password auth, `/sync/pull` + `/sync/push` for books/progress/bookmarks/annotations, plus content-addressed file (blob) storage — `PUT`/`HEAD`/`GET` `/blobs/:hash`, deduplicated globally by sha256, Range-request support for resumable downloads.
-- PWA web client (`apps/web`): the same library/reader/settings UI as desktop (unmodified `packages/core`), backed by IndexedDB + OPFS instead of SQLite + local files — pulls/pushes on login and after every mutation, books download on demand the first time they're opened on a given device. The desktop app still doesn't talk to the backend at all (that's Phase E) — today only the web client actually syncs; desktop and web don't yet share a library through it.
+- PWA web client (`apps/web`): the same library/reader/settings UI as desktop (unmodified `packages/core`), backed by IndexedDB + OPFS instead of SQLite + local files — pulls/pushes on login and after every mutation, books download on demand the first time they're opened on a given device.
+- Desktop sync (opt-in, via Settings → Account & sync): the desktop app can now connect to the same backend and share a library with the web client — sign in, "Sync now" on demand, or let it sync automatically every 5 minutes in the background. Signing in is entirely optional; with no account connected, desktop behaves exactly as it always has, fully offline.
 
 **Not yet built** (see the phased plan below): themes beyond dark for the app chrome, keyboard shortcuts panel, packaging/installer polish.
 
@@ -166,13 +168,13 @@ docker compose up -d postgres api   # or the full stack — see the backend sect
 npm run web:dev                     # Vite on :5174
 ```
 
-Sign in with an account created via `npm run server:create-user` (same account works on desktop once Phase E lands — accounts aren't per-client).
+Sign in with an account created via `npm run server:create-user` (the same account works on desktop too — accounts aren't per-client).
 
 ### How it's built
 
 - **`platformApi.ts`** implements `EReaderApi` against three things instead of Electron IPC: **IndexedDB** (via `idb`) for books/progress/bookmarks/annotations/settings, **OPFS** (`navigator.storage.getDirectory()`) for the actual book bytes, and `fetch()` against the Phase B/C backend for auth and sync. `packages/core` never sees any of this — it only ever calls `api.library.list()`, `api.book.getBytes()`, etc., same as on desktop.
 - **Sync happens on login and after every mutation**: `pull()` fetches everything changed since a stored cursor and merges it in (last-write-wins by `updatedAt`, same rule the server itself uses); `push()` currently sends *all* local rows unconditionally rather than tracking which ones are actually dirty — simple and correct, if not maximally efficient, since the server's own LWW check makes over-pushing harmless. Real dirty-tracking is a reasonable follow-up once push payload size actually matters.
-- **Books download on demand**: a book row can exist in the library (synced from another device) before its bytes do. `book.getBytes()` checks OPFS first; on a miss it fetches `GET /blobs/:fileHash` and caches the result in OPFS for next time — this is what makes "open on your phone something you only ever imported on desktop" work, once Phase E adds desktop as a second syncing client.
+- **Books download on demand**: a book row can exist in the library (synced from another device) before its bytes do. `book.getBytes()` checks OPFS first; on a miss it fetches `GET /blobs/:fileHash` and caches the result in OPFS for next time — this is what makes "open on your phone something you only ever imported on desktop" work now that Phase E connects desktop to the same backend.
 - **Import has no real metadata extraction yet** — unlike desktop's pdf.js/epub.js-backed parsers, an imported file's title is just its filename minus the extension, and no cover is generated. The import *pipeline* (hash, OPFS write, IndexedDB row, sync push) is fully built and verified; wiring in real parsing is a follow-up, not an architectural gap.
 - **A seam violation surfaced and got fixed while building this**: `useDropImport.ts` (in `packages/core`) called `window.dropFiles.getPathForFile()` directly — an Electron-only preload global that doesn't exist in a browser tab, bypassing `@platform/api` entirely. It went unnoticed through Phase A because that phase only had one implementation to test against. Fixed by adding `resolveDroppedFiles(files: File[]): string[]` to the seam itself — desktop's version resolves real filesystem paths via that same global (now properly encapsulated behind `platformApi.ts` instead of leaking into `packages/core`), web's version registers each dropped `File` under a synthetic `webfile://<id>` key that `importPaths()` looks back up, since the shared `EReaderApi.library.importPaths` signature takes string paths (modeled on Electron's native-path world) rather than `File` objects.
 - **Manifest + service worker via `vite-plugin-pwa`** (`generateSW`-style, app-shell precaching only) rather than hand-rolled Workbox config. The service worker deliberately doesn't cache API responses — sync/auth correctness matters more than offline reads of a response that might already be stale by the time it'd be served from cache.
@@ -181,9 +183,35 @@ Sign in with an account created via `npm run server:create-user` (same account w
 
 Tested against the real backend (not a mock): login with a session cookie that actually round-trips cross-origin, `/sync/pull` correctly merging server-side rows created via curl in earlier phases into a fresh IndexedDB, opening a book that triggers a real `GET /blobs/:hash` download and caches it in OPFS (confirmed via the network tab — a fake, non-PDF test blob correctly produced a "Failed to load PDF: Invalid PDF structure" error from pdf.js itself, i.e. everything up to and including handing real bytes to pdf.js worked; the parse failure was the test fixture, not the code), and a settings change surviving a full page reload by reading straight out of IndexedDB. Real end-to-end file import (via the native browser file picker) wasn't exercised in this pass — the automated browser tooling used for verification can't drive a native OS file dialog — but the same `importFiles()` code path is what both the picker and drag-and-drop call, and drag-and-drop's own seam (`resolveDroppedFiles`) was verified structurally via typecheck across both platform implementations.
 
+## Desktop sync integration
+
+Wires the desktop app into the exact same backend the web client (Phase D) already talks to — same accounts, same `/sync/pull`/`/sync/push`. `EReaderApi` gained `auth` (`getStatus`/`login`/`logout`) and `sync` (`now`) namespaces for this, implemented for real on both platforms: desktop via new IPC channels backed by a main-process sync client, web by folding what used to be a standalone `authClient.ts` into `platformApi.ts` so both platforms now go through the same seam.
+
+### Where sync lives on desktop
+
+- **`apps/desktop/src/main/sync/store.ts`** persists `{ backendUrl, email, token, cursor }` to a new `sync.json` file (parallel to `settings.json`, deliberately separate) — the raw session token never crosses into the renderer the way `Settings` does via `settings:get`; only `{ backendUrl, email }` is ever exposed to the UI, via `auth:getStatus`.
+- **`httpClient.ts`** hand-rolls the one piece a browser gives you for free: Node's `fetch` has no cookie jar, so the session token captured from login's `Set-Cookie` (via `Response.headers.getSetCookie()`) is stored and resent as a plain `Cookie` header on every subsequent request.
+- **`syncEngine.ts`** mirrors `apps/web/src/lib/sync.ts`'s pull/push logic, adapted to synchronous `better-sqlite3` + `Date` columns instead of async `idb` + epoch-ms numbers.
+- **A background timer** (`setInterval`, 5 minutes) calls `sync.now()` automatically whenever a backend is configured and a session exists — a no-op forever otherwise, which is what keeps sync fully additive: with no account connected (the default), desktop behaves exactly as it did before any of this existed.
+- **UI lives in `packages/core`'s `SettingsPage`** (`AccountSection.tsx`) — shared between desktop and web via the same `api.auth`/`api.sync` calls, even though the two platforms use it completely differently: web gates its *entire* UI behind being signed in (Phase D), desktop shows this as one optional settings section. Same three calls underneath either way.
+
+### The scope decision this phase is built around
+
+Desktop's SQLite schema has no soft-delete/tombstone columns (`bookmarksRepo.remove()` etc. do real `DELETE` statements) and every `books` row requires a local `filePath` (`NOT NULL`) — unlike the web client, desktop can't materialize a brand-new book row from a pull with no local file behind it, and can't produce a deletion tombstone for the server to relay to other devices. So, for this pass:
+
+- **Push sends everything desktop has** (all books/progress/bookmarks/annotations, same "let the server's LWW check sort it out" simplification the web client uses) — this is what lets *other* devices (today, the web client) discover and download desktop's books.
+- **Pull only applies updates to books/progress/bookmarks/annotations for books that already exist locally**, matched by id. A book that only exists remotely (imported on another device) doesn't appear on desktop yet — that would need desktop-side blob download reusing the existing import pipeline, a reasonable, scoped follow-up rather than something this pass needed to solve.
+- **Pull never touches `filePath`/`fileName`/`fileSize`/`fileHash`/`format`** when updating an existing local book — those are the local file's own identity, and desktop's copy of them is the source of truth for *its* file, not whatever another device's metadata push says. Verified directly: pushing a remote title change for a real local book updated the title in place while `fileName`/`fileSize` stayed exactly as they were (the actual PDF's real name and byte size), confirming the exclusion works as intended rather than just being an intention.
+- **Deletes only propagate one direction**: a book/bookmark/annotation deleted on the web client (which does support soft-delete tombstones) correctly disappears from desktop on the next pull; desktop itself still can't produce that tombstone when *it's* the one deleting something. Same asymmetry as the "no blob GC" and "no dirty-tracking" simplifications elsewhere in this project — documented, not hidden.
+
+### Verification
+
+Tested against the real Postgres-backed API from within the actual Electron app (via `window.api.auth.login`/`window.api.sync.now`, driven through `webContents.executeJavaScript`, the same methodology used throughout this project): login succeeded and persisted, a push of desktop's real local library — 6 books, 4 progress rows, 1 bookmark, 11 annotations, all genuine data from earlier phases' testing, not fixtures — landed correctly server-side (confirmed independently via curl), and a title change pushed from curl (simulating another device) correctly applied on the next `sync.now()` while the book's real local `fileName`/`fileSize` stayed untouched. The Settings page's new Account & sync section was confirmed rendering and functional via screenshot.
+
 ## Known limitations / next steps
 
-- The desktop app still doesn't call the sync backend at all — only the web client does. Desktop and web don't share a library yet; that's Phase E.
+- Desktop can't yet discover/download books that only exist on another device (see above) — it can only sync progress/bookmarks/annotations/metadata for books it already has locally, and deletes only propagate one direction (web → desktop, not the reverse). Both need desktop-side soft-delete support and blob download to close.
+- No production deploy exists yet — everything so far has been verified against `localhost`. That's Phase F.
 - Web import has no real metadata extraction (title = filename) and doesn't generate covers (see above).
 - `push()` sends every local row on every sync rather than tracking dirty rows — correct, not maximally efficient (see above).
 - No blob garbage collection (see above) — orphaned blobs from deleted books just sit on disk.

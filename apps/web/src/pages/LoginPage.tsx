@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { login } from '../lib/authClient'
+import { unwrap, api } from '@platform/api'
 
 export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }): React.JSX.Element {
   const [email, setEmail] = useState('')
@@ -12,7 +12,9 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }): React.JSX
     setError(null)
     setLoading(true)
     try {
-      await login(email, password)
+      // Web ignores the backendUrl argument — its API origin is fixed at
+      // build time (see lib/config.ts), so an empty string is passed here.
+      await unwrap(api.auth.login('', email, password))
       onLoggedIn()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed')

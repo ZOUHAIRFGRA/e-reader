@@ -1,4 +1,5 @@
 import { useSettingsStore } from '@core/stores/useSettingsStore'
+import { AccountSection } from '@core/components/settings/AccountSection'
 import type { AppTheme, ReaderTheme } from '@shared/types/settings'
 
 const APP_THEMES: AppTheme[] = ['dark', 'light', 'system']
@@ -11,6 +12,8 @@ export default function SettingsPage(): React.JSX.Element {
   return (
     <div className="mx-auto max-w-2xl px-6 py-10">
       <h1 className="mb-8 text-xl font-semibold">Settings</h1>
+
+      <AccountSection />
 
       <section className="mb-8">
         <h2 className="mb-3 text-sm font-semibold text-[var(--color-fg-muted)]">Appearance</h2>

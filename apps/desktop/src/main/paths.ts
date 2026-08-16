@@ -8,6 +8,7 @@ export interface AppPaths {
   coversDir: string
   dbPath: string
   settingsPath: string
+  syncStatePath: string
   logsDir: string
   isPortable: boolean
 }
@@ -66,6 +67,7 @@ export function resolveAppPaths(): AppPaths {
     coversDir,
     dbPath: join(dataDir, 'library.db'),
     settingsPath: join(dataDir, 'settings.json'),
+    syncStatePath: join(dataDir, 'sync.json'),
     logsDir,
     isPortable
   }

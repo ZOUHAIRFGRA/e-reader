@@ -2,13 +2,14 @@ import { nanoid } from 'nanoid'
 import { getDb, getStoredSettings, putStoredSettings, type WebBookRow } from './db'
 import { readBookFile, writeBookFile, deleteBookFile } from './opfs'
 import { API_URL } from './config'
-import { push } from './sync'
+import { push, syncNow } from './sync'
 import { createEventBus } from './eventBus'
 import * as importer from './importBook'
 import type { IpcResult, EReaderApi, AppInfo } from '@shared/types/api'
 import type { Book, BookWithProgress, LibraryQuery, LibraryListResult, CoverNeededEvent } from '@shared/types/book'
 import type { Settings } from '@shared/types/settings'
 import { DEFAULT_SETTINGS } from '@shared/types/settings'
+import type { AuthUser, SyncAuthStatus } from '@shared/types/sync'
 
 function ok<T>(data: T): IpcResult<T> {
   return { ok: true, data }
@@ -351,6 +352,56 @@ export const api: EReaderApi = {
     toggleFullscreen: () => {
       if (document.fullscreenElement) void document.exitFullscreen()
       else void document.documentElement.requestFullscreen()
+    }
+  },
+
+  auth: {
+    // Web ignores the backendUrl parameter — its API origin is fixed at
+    // build time via VITE_API_URL (see config.ts), unlike desktop where
+    // it's a user-entered setting. Accepted anyway for interface parity.
+    async login(_backendUrl: string, email: string, password: string) {
+      try {
+        const res = await fetch(`${API_URL}/auth/login`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password })
+        })
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string }
+          return fail(body.error ?? `Login failed: ${res.status}`)
+        }
+        const user = (await res.json()) as AuthUser
+        return ok<SyncAuthStatus>({ backendUrl: API_URL, email: user.email })
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : 'Login failed')
+      }
+    },
+
+    async logout() {
+      await fetch(`${API_URL}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {})
+      return ok<SyncAuthStatus>({ backendUrl: API_URL, email: null })
+    },
+
+    async getStatus() {
+      try {
+        const res = await fetch(`${API_URL}/auth/me`, { credentials: 'include' })
+        if (!res.ok) return ok<SyncAuthStatus>({ backendUrl: API_URL, email: null })
+        const user = (await res.json()) as AuthUser
+        return ok<SyncAuthStatus>({ backendUrl: API_URL, email: user.email })
+      } catch {
+        return ok<SyncAuthStatus>({ backendUrl: API_URL, email: null })
+      }
+    }
+  },
+
+  sync: {
+    async now() {
+      try {
+        return ok(await syncNow())
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : 'Sync failed')
+      }
     }
   },
 

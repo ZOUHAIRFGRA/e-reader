@@ -52,6 +52,14 @@ export const CHANNELS = {
     maximize: 'window:maximize',
     close: 'window:close',
     toggleFullscreen: 'window:toggleFullscreen'
+  },
+  auth: {
+    getStatus: 'auth:getStatus',
+    login: 'auth:login',
+    logout: 'auth:logout'
+  },
+  sync: {
+    now: 'sync:now'
   }
 } as const
 

@@ -64,6 +64,15 @@ const api: EReaderApi = {
     close: () => ipcRenderer.send(CHANNELS.window.close),
     toggleFullscreen: () => ipcRenderer.send(CHANNELS.window.toggleFullscreen)
   },
+  auth: {
+    getStatus: () => ipcRenderer.invoke(CHANNELS.auth.getStatus),
+    login: (backendUrl, email, password) =>
+      ipcRenderer.invoke(CHANNELS.auth.login, backendUrl, email, password),
+    logout: () => ipcRenderer.invoke(CHANNELS.auth.logout)
+  },
+  sync: {
+    now: () => ipcRenderer.invoke(CHANNELS.sync.now)
+  },
   on: {
     importProgress: (cb) => subscribe(EVENTS.importProgress, cb),
     importFinished: (cb) => subscribe(EVENTS.importFinished, cb),

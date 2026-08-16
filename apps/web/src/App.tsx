@@ -4,7 +4,7 @@ import { Toaster } from 'sonner'
 import { Sidebar } from './components/Sidebar'
 import { LoginPage } from './pages/LoginPage'
 import { useSettingsStore } from '@core/stores/useSettingsStore'
-import { me } from './lib/authClient'
+import { unwrap, api } from '@platform/api'
 import { syncNow } from './lib/sync'
 
 export default function App(): React.JSX.Element {
@@ -16,7 +16,7 @@ export default function App(): React.JSX.Element {
   const [authState, setAuthState] = useState<'checking' | 'out' | 'in'>('checking')
 
   useEffect(() => {
-    void me().then((user) => setAuthState(user ? 'in' : 'out'))
+    void unwrap(api.auth.getStatus()).then((status) => setAuthState(status.email ? 'in' : 'out'))
   }, [])
 
   useEffect(() => {

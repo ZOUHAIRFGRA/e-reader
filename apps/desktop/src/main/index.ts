@@ -6,6 +6,10 @@ import { openDb, closeDb } from './db/client'
 import { registerPrivilegedSchemes, registerBookProtocolHandlers } from './protocol/bookProtocol'
 import { registerAllHandlers } from './ipc/registry'
 import { createMainWindow } from './window/mainWindow'
+import { initSyncStore, getSyncState } from './sync/store'
+import { syncNow } from './sync/syncEngine'
+
+const SYNC_INTERVAL_MS = 5 * 60 * 1000
 
 // Electron infers the app name (and therefore the userData directory returned
 // by app.getPath('userData')) from the nearest package.json's "name" field.
@@ -33,6 +37,7 @@ if (!gotLock) {
 
     const appPaths = resolveAppPaths()
     initSettings(appPaths.settingsPath)
+    initSyncStore(appPaths.syncStatePath)
     openDb(appPaths.dbPath)
     registerBookProtocolHandlers(appPaths)
     registerAllHandlers(appPaths)
@@ -42,6 +47,16 @@ if (!gotLock) {
     })
 
     createMainWindow()
+
+    // Sync is entirely additive and opt-in: with no backend configured
+    // (the default), this is a silent no-op forever and the app behaves
+    // exactly as it did before sync existed — no account required.
+    setInterval(() => {
+      const state = getSyncState()
+      if (state.backendUrl && state.token) {
+        syncNow().catch((err: unknown) => console.error('Background sync failed:', err))
+      }
+    }, SYNC_INTERVAL_MS)
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()

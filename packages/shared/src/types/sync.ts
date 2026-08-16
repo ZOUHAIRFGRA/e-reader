@@ -106,3 +106,17 @@ export interface AuthUser {
   id: string
   email: string
 }
+
+// A client's local view of its own sync connection — deliberately never
+// includes the session token itself (that stays wherever the platform
+// adapter keeps it: an httpOnly cookie for web, a main-process-only file
+// for desktop — never surfaced to a renderer/UI layer).
+export interface SyncAuthStatus {
+  backendUrl: string | null
+  email: string | null
+}
+
+export interface SyncSummary {
+  pushed: number
+  pulled: number
+}

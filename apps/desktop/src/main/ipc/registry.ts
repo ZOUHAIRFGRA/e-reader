@@ -6,6 +6,7 @@ import { registerAnnotationHandlers } from './handlers/annotations.handlers'
 import { registerShelvesHandlers } from './handlers/shelves.handlers'
 import { registerSettingsHandlers } from './handlers/settings.handlers'
 import { registerAppHandlers } from './handlers/app.handlers'
+import { registerSyncHandlers } from './handlers/sync.handlers'
 
 export function registerAllHandlers(appPaths: AppPaths): void {
   registerLibraryHandlers(appPaths)
@@ -15,4 +16,5 @@ export function registerAllHandlers(appPaths: AppPaths): void {
   registerShelvesHandlers()
   registerSettingsHandlers()
   registerAppHandlers(appPaths)
+  registerSyncHandlers()
 }

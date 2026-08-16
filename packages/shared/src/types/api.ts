@@ -10,6 +10,7 @@ import type {
 import type { Bookmark, Annotation, Shelf } from './annotation'
 import type { ProgressPayload, ReadingProgress } from './progress'
 import type { Settings } from './settings'
+import type { SyncAuthStatus, SyncSummary } from './sync'
 
 export type IpcResult<T> =
   | { ok: true; data: T }
@@ -78,6 +79,19 @@ export interface EReaderApi {
     maximize: () => void
     close: () => void
     toggleFullscreen: () => void
+  }
+  // Login lives at the platform level rather than being product-gated —
+  // desktop keeps working fully offline with no account (the original
+  // local-first premise), sync is opt-in via Settings. The web client
+  // additionally gates its whole UI behind this being signed in, but that's
+  // a web-specific UX choice layered on top of the same three calls.
+  auth: {
+    getStatus: () => Promise<IpcResult<SyncAuthStatus>>
+    login: (backendUrl: string, email: string, password: string) => Promise<IpcResult<SyncAuthStatus>>
+    logout: () => Promise<IpcResult<SyncAuthStatus>>
+  }
+  sync: {
+    now: () => Promise<IpcResult<SyncSummary>>
   }
   on: {
     importProgress: (cb: (e: ImportProgressEvent) => void) => () => void

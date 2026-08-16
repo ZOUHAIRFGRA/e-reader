@@ -175,22 +175,27 @@ function wireToAnnotation(w: SyncAnnotationRow): WebAnnotationRow {
   }
 }
 
-/** Pull remote changes since the stored cursor and merge them in, last-write-wins by updatedAt against whatever's already local. */
-export async function pull(): Promise<void> {
+/** Pull remote changes since the stored cursor and merge them in, last-write-wins by updatedAt against whatever's already local. Returns how many rows were actually applied. */
+export async function pull(): Promise<number> {
   const since = await getSyncCursor()
   const response = await api<SyncPullResponse>(`/sync/pull?since=${since}`)
   const db = await getDb()
 
   const tx = db.transaction(['books', 'progress', 'bookmarks', 'annotations'], 'readwrite')
+  let applied = 0
 
   for (const w of response.books) {
     const existing = await tx.objectStore('books').get(w.id)
     if (w.deletedAt) {
-      if (existing) await tx.objectStore('books').delete(w.id)
+      if (existing) {
+        await tx.objectStore('books').delete(w.id)
+        applied++
+      }
       continue
     }
     if (!existing || w.updatedAt > existing.updatedAt) {
       await tx.objectStore('books').put(wireToBook(w, existing?.downloadedLocally ?? false))
+      applied++
     }
   }
 
@@ -198,39 +203,49 @@ export async function pull(): Promise<void> {
     const existing = await tx.objectStore('progress').get(w.bookId)
     if (!existing || w.updatedAt > existing.updatedAt) {
       await tx.objectStore('progress').put(wireToProgress(w))
+      applied++
     }
   }
 
   for (const w of response.bookmarks) {
     const existing = await tx.objectStore('bookmarks').get(w.id)
     if (w.deletedAt) {
-      if (existing) await tx.objectStore('bookmarks').delete(w.id)
+      if (existing) {
+        await tx.objectStore('bookmarks').delete(w.id)
+        applied++
+      }
       continue
     }
     // Bookmarks are create/delete only, never edited — createdAt doubles as
     // the LWW timestamp since there's no separate updatedAt client-side.
     if (!existing || w.updatedAt > existing.createdAt) {
       await tx.objectStore('bookmarks').put(wireToBookmark(w))
+      applied++
     }
   }
 
   for (const w of response.annotations) {
     const existing = await tx.objectStore('annotations').get(w.id)
     if (w.deletedAt) {
-      if (existing) await tx.objectStore('annotations').delete(w.id)
+      if (existing) {
+        await tx.objectStore('annotations').delete(w.id)
+        applied++
+      }
       continue
     }
     if (!existing || w.updatedAt > existing.updatedAt) {
       await tx.objectStore('annotations').put(wireToAnnotation(w))
+      applied++
     }
   }
 
   await tx.done
   await setSyncCursor(response.serverTime)
+  return applied
 }
 
-/** Push every local row unconditionally — simple and correct, if not maximally efficient (no dirty-tracking yet); the server's own LWW check makes over-pushing harmless. */
-export async function push(): Promise<void> {
+/** Push every local row unconditionally — simple and correct, if not maximally efficient (no dirty-tracking yet); the server's own LWW check makes over-pushing harmless. Returns how many rows the server actually applied (inserted or updated, not skipped as stale). */
+export async function push(): Promise<number> {
   const db = await getDb()
   const [books, progress, bookmarks, annotations] = await Promise.all([
     db.getAll('books'),
@@ -245,10 +260,15 @@ export async function push(): Promise<void> {
     bookmarks: bookmarks.map(bookmarkToWire),
     annotations: annotations.map(annotationToWire)
   }
-  await api<SyncPushResponse>('/sync/push', { method: 'POST', body: JSON.stringify(body) })
+  const result = await api<SyncPushResponse>('/sync/push', { method: 'POST', body: JSON.stringify(body) })
+  const notStale = (outcomes: string[]): number => outcomes.filter((o) => o !== 'skipped_stale').length
+  return (
+    notStale(result.books) + notStale(result.progress) + notStale(result.bookmarks) + notStale(result.annotations)
+  )
 }
 
-export async function syncNow(): Promise<void> {
-  await pull()
-  await push()
+export async function syncNow(): Promise<{ pushed: number; pulled: number }> {
+  const pulled = await pull()
+  const pushed = await push()
+  return { pushed, pulled }
 }
