@@ -35,6 +35,21 @@ services:
     # joins this compose network directly and handles TLS/domain routing.
     # In Dokploy: point the domain at this service, container port 3001.
 
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      # Vite inlines VITE_* variables into the built JS at build time, so
+      # this has to be a build arg, not a runtime environment variable —
+      # a value set under `environment:` below would be invisible to the
+      # build and silently fall back to the same-origin default.
+      args:
+        VITE_API_URL: ${VITE_API_URL}
+    restart: unless-stopped
+    # No host port published — same reasoning as `api`, Dokploy's Traefik
+    # reaches this directly over the compose network. In Dokploy: point a
+    # second domain at this service, container port 80 (nginx).
+
 volumes:
   postgres_data:
   blob_data:
