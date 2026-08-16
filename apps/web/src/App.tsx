@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { Toaster } from 'sonner'
-import { Sidebar } from './components/Sidebar'
+import { Sidebar, MobileNavBar } from './components/Sidebar'
 import { LoginPage } from './pages/LoginPage'
 import { useSettingsStore } from '@core/stores/useSettingsStore'
 import { unwrap, api } from '@platform/api'
@@ -57,6 +57,7 @@ export default function App(): React.JSX.Element {
           <Outlet />
         </main>
       </div>
+      <MobileNavBar />
       <Toaster theme="dark" position="bottom-right" />
     </div>
   )

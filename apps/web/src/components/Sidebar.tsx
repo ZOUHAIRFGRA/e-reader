@@ -15,7 +15,7 @@ export function Sidebar(): React.JSX.Element {
   const location = useLocation()
 
   return (
-    <aside className="flex w-56 shrink-0 flex-col gap-1 border-r border-[var(--color-border)] p-3">
+    <aside className="hidden w-56 shrink-0 flex-col gap-1 border-r border-[var(--color-border)] p-3 md:flex">
       <div className="mb-4 flex items-center gap-2 px-2 text-sm font-semibold">
         <Sparkles size={16} className="text-[var(--color-accent)]" />
         e-reader
@@ -39,5 +39,30 @@ export function Sidebar(): React.JSX.Element {
         )
       })}
     </aside>
+  )
+}
+
+export function MobileNavBar(): React.JSX.Element {
+  const location = useLocation()
+
+  return (
+    <nav className="flex shrink-0 border-t border-[var(--color-border)] bg-[var(--color-bg)] pb-[env(safe-area-inset-bottom)] md:hidden">
+      {NAV_ITEMS.map(({ to, label, icon: Icon }) => {
+        const active = location.pathname === to
+        return (
+          <Link
+            key={to}
+            to={to}
+            className={cn(
+              'flex flex-1 flex-col items-center gap-0.5 py-2 text-xs transition-colors',
+              active ? 'text-[var(--color-accent)]' : 'text-[var(--color-fg-muted)]'
+            )}
+          >
+            <Icon size={20} />
+            {label}
+          </Link>
+        )
+      })}
+    </nav>
   )
 }

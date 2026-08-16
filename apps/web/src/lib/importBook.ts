@@ -2,13 +2,10 @@ import { nanoid } from 'nanoid'
 import { getDb, type WebBookRow } from './db'
 import { writeBookFile } from './opfs'
 import { sha256Hex } from './config'
-import { createEventBus } from './eventBus'
 import { push } from './sync'
-import type { ImportProgressEvent, ImportFinishedEvent } from '@shared/types/book'
+import { importProgressBus, importFinishedBus, libraryChangedBus } from './eventBuses'
 
-export const importProgressBus = createEventBus<ImportProgressEvent>()
-export const importFinishedBus = createEventBus<ImportFinishedEvent>()
-export const libraryChangedBus = createEventBus<void>()
+export { importProgressBus, importFinishedBus, libraryChangedBus }
 
 // Drag-and-drop delivers real File objects, but EReaderApi.library.importPaths
 // takes string paths (designed for Electron's native-path model). Rather than

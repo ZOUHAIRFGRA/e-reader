@@ -1,5 +1,6 @@
 import { API_URL } from './config'
 import { getDb, getSyncCursor, setSyncCursor, type WebBookRow, type WebBookmarkRow, type WebAnnotationRow } from './db'
+import { libraryChangedBus } from './eventBuses'
 import type { ReadingProgress } from '@shared/types/progress'
 import type {
   SyncBookRow,
@@ -241,6 +242,12 @@ export async function pull(): Promise<number> {
 
   await tx.done
   await setSyncCursor(response.serverTime)
+  // Nothing else was listening for "new data landed via sync" — a pull
+  // wrote straight to IndexedDB with no signal to the UI, so a book synced
+  // from another device stayed invisible until an unrelated action (e.g.
+  // an import) happened to trigger useLibraryStore's refresh. libraryChanged
+  // is the same event import/delete/update already use to do this.
+  if (applied > 0) libraryChangedBus.emit()
   return applied
 }
 

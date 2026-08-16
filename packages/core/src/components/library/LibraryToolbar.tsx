@@ -23,8 +23,8 @@ export function LibraryToolbar(): React.JSX.Element {
   const pickAndImport = useLibraryStore((s) => s.pickAndImport)
 
   return (
-    <div className="flex items-center gap-3 border-b border-[var(--color-border)] px-6 py-4">
-      <div className="relative w-72">
+    <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] px-4 py-3 sm:px-6 sm:py-4">
+      <div className="relative w-full sm:w-72">
         <Search
           size={15}
           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-fg-muted)]"
@@ -72,7 +72,7 @@ export function LibraryToolbar(): React.JSX.Element {
         </button>
       </div>
 
-      <div className="flex-1" />
+      <div className="hidden flex-1 sm:block" />
 
       <Button size="sm" onClick={() => void pickAndImport()}>
         <Plus size={15} />
