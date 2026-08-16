@@ -11,7 +11,8 @@ A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, n
 **Phase 5: Two-page facing (spread) mode for PDF — done and verified working.**
 **Phase A: monorepo restructuring (desktop/core/shared split) — done and verified working.**
 **Phase B: self-hosted backend — auth + metadata sync API — done and verified working.**
-**Phase C (next): file (blob) sync — the actual PDF/EPUB binaries, not just metadata.**
+**Phase C: file (blob) sync — done and verified working.**
+**Phase D (next): PWA web client.**
 
 - Library: grid/list view, search, sort, drag-and-drop import, native file picker, continue-reading rail, empty states
 - PDF reader: virtualized continuous-scroll rendering via pdf.js, native text selection via a real pdf.js text layer, auto-hiding immersive chrome, progress bar, optional two-page spread mode (toggle in the top bar, or set as default in Settings) that pairs pages like an open book with the cover shown alone
@@ -22,7 +23,7 @@ A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, n
 - Metadata auto-extracted on import for both formats; real first-page thumbnail covers for PDFs, embedded cover art for EPUBs (gradient placeholder shown only until a real cover lands, or if extraction fails)
 - SQLite database (books, reading_progress, bookmarks, annotations, shelves) via drizzle-orm + better-sqlite3
 - Secure Electron defaults: context isolation, sandboxed preload, no node integration, CSP, `book://`/`cover://` custom protocols (no raw filesystem paths ever cross into the renderer)
-- Self-hosted sync backend (`apps/server`): email/password auth, `/sync/pull` + `/sync/push` for books/progress/bookmarks/annotations. Not wired up to the desktop app yet (that's Phase E) — the API is built and verified standalone first
+- Self-hosted sync backend (`apps/server`): email/password auth, `/sync/pull` + `/sync/push` for books/progress/bookmarks/annotations, plus content-addressed file (blob) storage — `PUT`/`HEAD`/`GET` `/blobs/:hash`, deduplicated globally by sha256, Range-request support for resumable downloads. Not wired up to the desktop app yet (that's Phase E) — the API is built and verified standalone first
 
 **Not yet built** (see the phased plan below): themes beyond dark for the app chrome, keyboard shortcuts panel, packaging/installer polish.
 
@@ -131,6 +132,9 @@ docker compose up -d --build
 | `GET /auth/me` | session cookie | Returns the current user, or 401. |
 | `GET /sync/pull?since=<epoch-ms>` | session cookie | Rows across books/progress/bookmarks/annotations changed since `since` (omit or `0` for a full sync), plus a `serverTime` the client should store as its next cursor. |
 | `POST /sync/push` | session cookie | `{ books?, progress?, bookmarks?, annotations? }` — upserts each row; returns per-row `inserted`/`updated`/`skipped_stale`. |
+| `PUT /blobs/:hash` | session cookie | Body is the raw file bytes (`Content-Type: application/octet-stream`); `:hash` is the file's lowercase hex sha256, matching the `fileHash` already computed on import client-side. Streamed straight to disk while hashing — rejects with 400 if the uploaded bytes don't actually hash to `:hash`. A second upload of an already-stored hash is a no-op (`{ deduped: true }`), so re-uploading the same book from another device costs one hash computation, not another full write. |
+| `HEAD /blobs/:hash` | session cookie | Cheap existence check before uploading — `200` + `Content-Length` if already stored (and owned by the caller), `404` otherwise. |
+| `GET /blobs/:hash` | session cookie | Streams the file back, with `Range` header support (`206 Partial Content`) for resumable/partial downloads. |
 
 There is deliberately no `/auth/signup` endpoint — this is a personal/small-household server, not a multi-tenant product, so an open registration route on a public HTTPS port would be attack surface with no upside. Accounts are created with `npm run server:create-user`.
 
@@ -144,11 +148,15 @@ There is deliberately no `/auth/signup` endpoint — this is a personal/small-ho
 - **bcryptjs over a native-binding hasher**: pure JS, zero Docker build/cross-compile concerns — the same reasoning that favored `better-sqlite3`'s N-API prebuilds over rebuilding native modules earlier in this project, just resolved the other direction (avoid the native dependency entirely, since nothing here needs its speed).
 - **Built with `tsup`/esbuild instead of raw `tsc` for production**, specifically to avoid Node's strict ESM resolver requiring explicit `.js` extensions on every relative import (`moduleResolution: "NodeNext"`) — bundling sidesteps that constraint entirely and matches the Vite/esbuild-family tooling already used elsewhere in this project. `tsc --noEmit` (via `npm run typecheck -w @e-reader/server`) still gates correctness; it just isn't what produces the runtime artifact.
 - **`apps/server/Dockerfile` builds from repo root as its context**, copying in only `apps/server` + `packages/shared` (not `apps/desktop`/`apps/web`) — `npm ci` only installs what those two workspaces actually need, so the API image never pulls in Electron, pdf.js, or any other desktop-only dependency.
+- **Blobs are deduplicated globally by content hash, not scoped per user** — the same PDF uploaded by two different accounts is stored once. A blob's bytes carry no ownership of their own, so `GET`/`HEAD /blobs/:hash` separately check that the requesting user actually owns a `books` row with a matching `fileHash` before serving anything; otherwise a valid session alone would let you fetch any blob on the server just by knowing (or guessing) its hash. `PUT` has no such check — uploading under a hash you don't yet own a book row for is harmless, since the server verifies the real content hash server-side regardless of who sends it.
+- **No blob garbage collection yet**: deleting every book that references a given hash doesn't reclaim its bytes on disk. Fine at personal scale (verified this phase with a handful of KB-sized test files, not real usage volume); worth adding a refcount or periodic sweep before this ever holds a meaningful number of orphaned files.
+- **Streamed, not buffered**: both `PUT` (via a custom `application/octet-stream` content-type parser that hands Fastify the raw stream instead of letting it buffer the whole body into memory first) and `GET` (via `fs.createReadStream`, with real `Range` slicing) avoid holding a full book's bytes in memory — the thing that mattered enough on the client side to make `usePdfDocument` load whole files instead (see above); the same constraint applies server-side once files start running into the hundreds of MB.
 
 ## Known limitations / next steps
 
-- The sync backend exists and is verified standalone, but nothing calls it yet — no client (desktop or otherwise) pushes or pulls. Book *files* (the actual PDF/EPUB binaries) also aren't synced at all yet, only metadata/progress/bookmarks/annotations — that's Phase C.
-- `shelves`/`book_shelves` aren't part of the sync schema yet (the desktop app's local shelves tables predate any UI that uses them, so they were left out of Phase B's scope).
+- The sync backend (metadata + file blobs) exists and is verified standalone, but nothing calls it yet — no client (desktop or otherwise) pushes, pulls, uploads, or downloads. That's Phase E.
+- No blob garbage collection (see above) — orphaned blobs from deleted books just sit on disk.
+- `shelves`/`book_shelves` aren't part of the sync schema yet (the desktop app's local shelves tables predate any UI that uses them, so they were left out of Phase B/C's scope).
 - No app-chrome themes beyond dark.
 - No cMap/standard-fonts bundling yet, so some CJK or Type1-font PDFs may render blank text (the pages themselves render fine).
 - No packaged installer has been produced yet — `npm run build:win` should work but hasn't been run end-to-end.

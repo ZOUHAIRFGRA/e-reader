@@ -32,6 +32,9 @@ services:
       COOKIE_SECRET: ${COOKIE_SECRET:-dev-only-cookie-secret-change-me-before-deploying}
       PORT: 3001
       NODE_ENV: production
+      BLOB_STORAGE_DIR: /data/blobs
+    volumes:
+      - blob_data:/data/blobs
     ports:
       - '3001:3001'
 
@@ -54,3 +57,4 @@ services:
 volumes:
   postgres_data:
   caddy_data:
+  blob_data:

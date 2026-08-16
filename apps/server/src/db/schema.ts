@@ -26,6 +26,19 @@ export const sessions = pgTable(
   (t) => [index('idx_sessions_user').on(t.userId)]
 )
 
+// Book file bytes, content-addressed by sha256 and deduplicated globally
+// across users (the hash is the same regardless of who uploaded it; owning a
+// blob is established separately, by a `books` row with a matching
+// `fileHash`, checked before any download is served — see blobs.routes.ts).
+// No refcount/GC yet: an orphaned blob (every referencing book deleted) just
+// sits on disk unused rather than being reclaimed. Fine at personal scale;
+// worth revisiting before this ever serves many unrelated users.
+export const blobs = pgTable('blobs', {
+  hash: text('hash').primaryKey(),
+  size: integer('size').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+})
+
 // Every syncable table below shares two conventions:
 //  - `id` is the same client-generated nanoid the desktop app already uses
 //    locally, reused as-is server-side — no id remapping between client and
