@@ -33,6 +33,7 @@ services:
       PORT: 3001
       NODE_ENV: production
       BLOB_STORAGE_DIR: /data/blobs
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5174}
     volumes:
       - blob_data:/data/blobs
     ports:

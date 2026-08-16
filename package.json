@@ -10,14 +10,16 @@
     "dev": "npm run dev -w @e-reader/desktop",
     "build": "npm run build -w @e-reader/desktop",
     "start": "npm run start -w @e-reader/desktop",
-    "typecheck": "npm run typecheck -w @e-reader/desktop && npm run typecheck -w @e-reader/server",
+    "typecheck": "npm run typecheck -w @e-reader/desktop && npm run typecheck -w @e-reader/server && npm run typecheck -w @e-reader/web",
     "db:generate": "npm run db:generate -w @e-reader/desktop",
     "build:win": "npm run build:win -w @e-reader/desktop",
     "build:unpack": "npm run build:unpack -w @e-reader/desktop",
     "server:dev": "npm run dev -w @e-reader/server",
     "server:build": "npm run build -w @e-reader/server",
     "server:db:generate": "npm run db:generate -w @e-reader/server",
-    "server:create-user": "npm run create-user -w @e-reader/server --"
+    "server:create-user": "npm run create-user -w @e-reader/server --",
+    "web:dev": "npm run dev -w @e-reader/web",
+    "web:build": "npm run build -w @e-reader/web"
   },
   "devDependencies": {
     "eslint": "^9.20.1",

@@ -1,0 +1,23 @@
+{
+  "include": ["src/**/*", "src/**/*.tsx", "../../packages/core/src/**/*", "../../packages/core/src/**/*.tsx", "../../packages/shared/src/**/*"],
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "types": ["vite/client"],
+    "baseUrl": ".",
+    "paths": {
+      "@core/*": ["../../packages/core/src/*"],
+      "@shared/*": ["../../packages/shared/src/*"],
+      "@platform/api": ["src/lib/platformApi.ts"]
+    }
+  }
+}

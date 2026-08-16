@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
 import rateLimit from '@fastify/rate-limit'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import { db } from './db/client'
@@ -27,6 +28,13 @@ async function main(): Promise<void> {
     // into the hundreds of MB. 2GB is a generous ceiling, not a target.
     bodyLimit: 2 * 1024 * 1024 * 1024
   })
+
+  // Only needed when the web client is served from a different origin than
+  // the API (e.g. local dev: Vite on :5174, API on :3001). In production,
+  // Caddy can reverse-proxy both under one domain and this becomes a no-op
+  // allowlist of one same-origin entry — see README's Phase F section.
+  const webOrigins = (process.env.WEB_ORIGIN ?? 'http://localhost:5174').split(',')
+  await app.register(cors, { origin: webOrigins, credentials: true })
 
   await app.register(cookie, { secret: cookieSecret })
   await app.register(rateLimit, { global: false })

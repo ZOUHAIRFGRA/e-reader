@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useLibraryStore } from '@core/stores/useLibraryStore'
+import { resolveDroppedFiles } from '@platform/api'
 
 export function useDropImport(): {
   dragging: boolean
@@ -23,10 +24,8 @@ export function useDropImport(): {
     (e: React.DragEvent) => {
       e.preventDefault()
       setDragging(false)
-      const files = Array.from(e.dataTransfer.files)
-      const paths = files
-        .map((f) => window.dropFiles.getPathForFile(f))
-        .filter((p): p is string => Boolean(p) && /\.(pdf|epub)$/i.test(p))
+      const files = Array.from(e.dataTransfer.files).filter((f) => /\.(pdf|epub)$/i.test(f.name))
+      const paths = resolveDroppedFiles(files)
       if (paths.length > 0) void importPaths(paths)
     },
     [importPaths]

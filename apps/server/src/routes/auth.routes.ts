@@ -41,8 +41,15 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       const { token, expiresAt } = await createSession(user.id, deviceLabel)
       reply.setCookie(SESSION_COOKIE, token, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
+        // Always Secure+None, not just in production: the web client and
+        // API are different origins even in local dev (Vite on :5174, API
+        // on :3001), and a cross-origin fetch() only ever sends a cookie
+        // set as SameSite=Lax on top-level navigations, never on XHR/fetch
+        // — so Lax silently drops the session on every sync call. `Secure`
+        // over plain http://localhost still works because Chrome treats
+        // localhost as a secure context; this isn't a dev-only relaxation.
+        secure: true,
+        sameSite: 'none',
         path: '/',
         expires: expiresAt
       })

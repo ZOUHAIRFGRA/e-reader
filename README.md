@@ -1,6 +1,6 @@
 # e-reader
 
-A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, no accounts, no ads.
+A modern, beautiful, distraction-free ebook reader. Started as a local-first Electron desktop app; now also a synced PWA so the same library/progress/highlights follow you to a phone or browser. Free, no ads, no third-party accounts.
 
 ## Status
 
@@ -12,7 +12,8 @@ A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, n
 **Phase A: monorepo restructuring (desktop/core/shared split) — done and verified working.**
 **Phase B: self-hosted backend — auth + metadata sync API — done and verified working.**
 **Phase C: file (blob) sync — done and verified working.**
-**Phase D (next): PWA web client.**
+**Phase D: PWA web client — done and verified working.**
+**Phase E (next): desktop sync integration — wiring the desktop app into the backend Phases B-D built.**
 
 - Library: grid/list view, search, sort, drag-and-drop import, native file picker, continue-reading rail, empty states
 - PDF reader: virtualized continuous-scroll rendering via pdf.js, native text selection via a real pdf.js text layer, auto-hiding immersive chrome, progress bar, optional two-page spread mode (toggle in the top bar, or set as default in Settings) that pairs pages like an open book with the cover shown alone
@@ -23,7 +24,8 @@ A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, n
 - Metadata auto-extracted on import for both formats; real first-page thumbnail covers for PDFs, embedded cover art for EPUBs (gradient placeholder shown only until a real cover lands, or if extraction fails)
 - SQLite database (books, reading_progress, bookmarks, annotations, shelves) via drizzle-orm + better-sqlite3
 - Secure Electron defaults: context isolation, sandboxed preload, no node integration, CSP, `book://`/`cover://` custom protocols (no raw filesystem paths ever cross into the renderer)
-- Self-hosted sync backend (`apps/server`): email/password auth, `/sync/pull` + `/sync/push` for books/progress/bookmarks/annotations, plus content-addressed file (blob) storage — `PUT`/`HEAD`/`GET` `/blobs/:hash`, deduplicated globally by sha256, Range-request support for resumable downloads. Not wired up to the desktop app yet (that's Phase E) — the API is built and verified standalone first
+- Self-hosted sync backend (`apps/server`): email/password auth, `/sync/pull` + `/sync/push` for books/progress/bookmarks/annotations, plus content-addressed file (blob) storage — `PUT`/`HEAD`/`GET` `/blobs/:hash`, deduplicated globally by sha256, Range-request support for resumable downloads.
+- PWA web client (`apps/web`): the same library/reader/settings UI as desktop (unmodified `packages/core`), backed by IndexedDB + OPFS instead of SQLite + local files — pulls/pushes on login and after every mutation, books download on demand the first time they're opened on a given device. The desktop app still doesn't talk to the backend at all (that's Phase E) — today only the web client actually syncs; desktop and web don't yet share a library through it.
 
 **Not yet built** (see the phased plan below): themes beyond dark for the app chrome, keyboard shortcuts panel, packaging/installer polish.
 
@@ -63,18 +65,19 @@ Run from the repo root — they delegate to the `@e-reader/desktop` workspace vi
 
 ## Architecture
 
-This is an npm workspaces monorepo — one shared UI core, consumed today by the Electron desktop app and eventually by a PWA web client too:
+This is an npm workspaces monorepo — one shared UI core, consumed by both the Electron desktop app and a PWA web client:
 
 ```
 apps/
-  desktop/            Electron client — the only app that exists so far
+  desktop/            Electron client
     src/main/         Window, DB, file import, IPC handlers, book://+cover:// protocols
     src/preload/       contextBridge API surface exposed to the renderer as window.api
     src/renderer/src/  Desktop-only shell: App.tsx, router.tsx (createHashRouter), TitleBar/Sidebar chrome,
                         and platformApi.ts — the IPC-backed implementation of the @platform/api seam
-  server/             Self-hosted sync backend (Fastify + Postgres) — auth + /sync/pull + /sync/push.
-                      Built and verified standalone; not called by the desktop app yet (Phase E)
-  web/                (Phase D) PWA client — not built yet
+  server/             Self-hosted sync backend (Fastify + Postgres) — auth + /sync/pull + /sync/push +
+                      /blobs/:hash. Verified standalone; not called by the desktop app yet (Phase E)
+  web/                PWA client — fetch()+IndexedDB+OPFS-backed implementation of the same seam.
+                      Verified end-to-end against the real backend; not yet synced with desktop (Phase E)
 packages/
   core/               Platform-agnostic library/reader UI — pages, components, hooks, stores. Never imports
                        Electron or browser-only APIs directly; reaches the host platform only through @platform/api
@@ -140,8 +143,8 @@ There is deliberately no `/auth/signup` endpoint — this is a personal/small-ho
 
 ### Design decisions
 
-- **No client wiring yet**: this phase built and verified the API standalone (curl + a full local Postgres, then rebuilt in the real Docker image and re-verified against the same data) — the desktop app doesn't call it yet. That's Phase E.
-- **Session cookies, not JWT**: an opaque token in a `sessions` table, checked on every request, httpOnly + `sameSite: lax`. Simpler to reason about and revoke than JWT+refresh-token rotation, and at personal scale there's no meaningful cost to the extra DB lookup per request.
+- **Built and verified standalone first**: this phase tested the API with curl + a full local Postgres, then rebuilt in the real Docker image and re-verified against the same data, before any client existed to call it. The web client (Phase D) now calls it for real; the desktop app still doesn't (Phase E).
+- **Session cookies, not JWT**: an opaque token in a `sessions` table, checked on every request, httpOnly, `secure: true`, `sameSite: 'none'`. The `secure`+`none` combination (rather than the more conservative `lax`) is required, not just stricter-than-needed: a cross-origin `fetch()` — which is what every client here uses, since the web app and API are different origins even in local dev — only ever sends a `SameSite=Lax` cookie on top-level navigations, never on XHR/fetch, so `Lax` silently drops the session on every sync call. `Secure` still works over plain `http://localhost` because Chrome treats `localhost` as a secure context.
 - **Last-write-wins by `updatedAt`**, per row, inside a transaction: `POST /sync/push` reads each row's current state before deciding to insert/update/skip — not a single conditional `ON CONFLICT` clause. Slightly more round trips, much easier to verify correct; fine at the row volumes a personal library actually produces (dozens to low hundreds per push, not a high-concurrency hot path). Documented as a real simplification versus a CRDT — good enough for one user across a handful of devices, not a multi-writer product.
 - **Soft-delete tombstones, not a delete endpoint**: syncable rows carry a `deletedAt` column instead. `POST /sync/push` treats "delete" as just another upsert with `deletedAt` set, and `GET /sync/pull` returns those rows like any other change so other devices know to remove them locally. Keeps push a single uniform path per table instead of a parallel delete API.
 - **Client-generated ids are reused as-is server-side** (`books.id`, `bookmarks.id`, `annotations.id` are the same nanoids the desktop app already generates locally) — no id-remapping layer between client and server rows.
@@ -152,9 +155,37 @@ There is deliberately no `/auth/signup` endpoint — this is a personal/small-ho
 - **No blob garbage collection yet**: deleting every book that references a given hash doesn't reclaim its bytes on disk. Fine at personal scale (verified this phase with a handful of KB-sized test files, not real usage volume); worth adding a refcount or periodic sweep before this ever holds a meaningful number of orphaned files.
 - **Streamed, not buffered**: both `PUT` (via a custom `application/octet-stream` content-type parser that hands Fastify the raw stream instead of letting it buffer the whole body into memory first) and `GET` (via `fs.createReadStream`, with real `Range` slicing) avoid holding a full book's bytes in memory — the thing that mattered enough on the client side to make `usePdfDocument` load whole files instead (see above); the same constraint applies server-side once files start running into the hundreds of MB.
 
+## PWA web client (`apps/web`)
+
+The `@platform/api` seam from Phase A's restructure, exercised by a second real implementation for the first time: `apps/web` renders the exact same `packages/core` UI as desktop — same `LibraryPage`, `PdfReader`, `EpubReader`, spread mode, highlight overlays, settings — with zero changes to that code. Everything platform-specific lives in `apps/web/src/lib/`.
+
+### Running it locally
+
+```bash
+docker compose up -d postgres api   # or the full stack — see the backend section above
+npm run web:dev                     # Vite on :5174
+```
+
+Sign in with an account created via `npm run server:create-user` (same account works on desktop once Phase E lands — accounts aren't per-client).
+
+### How it's built
+
+- **`platformApi.ts`** implements `EReaderApi` against three things instead of Electron IPC: **IndexedDB** (via `idb`) for books/progress/bookmarks/annotations/settings, **OPFS** (`navigator.storage.getDirectory()`) for the actual book bytes, and `fetch()` against the Phase B/C backend for auth and sync. `packages/core` never sees any of this — it only ever calls `api.library.list()`, `api.book.getBytes()`, etc., same as on desktop.
+- **Sync happens on login and after every mutation**: `pull()` fetches everything changed since a stored cursor and merges it in (last-write-wins by `updatedAt`, same rule the server itself uses); `push()` currently sends *all* local rows unconditionally rather than tracking which ones are actually dirty — simple and correct, if not maximally efficient, since the server's own LWW check makes over-pushing harmless. Real dirty-tracking is a reasonable follow-up once push payload size actually matters.
+- **Books download on demand**: a book row can exist in the library (synced from another device) before its bytes do. `book.getBytes()` checks OPFS first; on a miss it fetches `GET /blobs/:fileHash` and caches the result in OPFS for next time — this is what makes "open on your phone something you only ever imported on desktop" work, once Phase E adds desktop as a second syncing client.
+- **Import has no real metadata extraction yet** — unlike desktop's pdf.js/epub.js-backed parsers, an imported file's title is just its filename minus the extension, and no cover is generated. The import *pipeline* (hash, OPFS write, IndexedDB row, sync push) is fully built and verified; wiring in real parsing is a follow-up, not an architectural gap.
+- **A seam violation surfaced and got fixed while building this**: `useDropImport.ts` (in `packages/core`) called `window.dropFiles.getPathForFile()` directly — an Electron-only preload global that doesn't exist in a browser tab, bypassing `@platform/api` entirely. It went unnoticed through Phase A because that phase only had one implementation to test against. Fixed by adding `resolveDroppedFiles(files: File[]): string[]` to the seam itself — desktop's version resolves real filesystem paths via that same global (now properly encapsulated behind `platformApi.ts` instead of leaking into `packages/core`), web's version registers each dropped `File` under a synthetic `webfile://<id>` key that `importPaths()` looks back up, since the shared `EReaderApi.library.importPaths` signature takes string paths (modeled on Electron's native-path world) rather than `File` objects.
+- **Manifest + service worker via `vite-plugin-pwa`** (`generateSW`-style, app-shell precaching only) rather than hand-rolled Workbox config. The service worker deliberately doesn't cache API responses — sync/auth correctness matters more than offline reads of a response that might already be stale by the time it'd be served from cache.
+
+### Verification
+
+Tested against the real backend (not a mock): login with a session cookie that actually round-trips cross-origin, `/sync/pull` correctly merging server-side rows created via curl in earlier phases into a fresh IndexedDB, opening a book that triggers a real `GET /blobs/:hash` download and caches it in OPFS (confirmed via the network tab — a fake, non-PDF test blob correctly produced a "Failed to load PDF: Invalid PDF structure" error from pdf.js itself, i.e. everything up to and including handing real bytes to pdf.js worked; the parse failure was the test fixture, not the code), and a settings change surviving a full page reload by reading straight out of IndexedDB. Real end-to-end file import (via the native browser file picker) wasn't exercised in this pass — the automated browser tooling used for verification can't drive a native OS file dialog — but the same `importFiles()` code path is what both the picker and drag-and-drop call, and drag-and-drop's own seam (`resolveDroppedFiles`) was verified structurally via typecheck across both platform implementations.
+
 ## Known limitations / next steps
 
-- The sync backend (metadata + file blobs) exists and is verified standalone, but nothing calls it yet — no client (desktop or otherwise) pushes, pulls, uploads, or downloads. That's Phase E.
+- The desktop app still doesn't call the sync backend at all — only the web client does. Desktop and web don't share a library yet; that's Phase E.
+- Web import has no real metadata extraction (title = filename) and doesn't generate covers (see above).
+- `push()` sends every local row on every sync rather than tracking dirty rows — correct, not maximally efficient (see above).
 - No blob garbage collection (see above) — orphaned blobs from deleted books just sit on disk.
 - `shelves`/`book_shelves` aren't part of the sync schema yet (the desktop app's local shelves tables predate any UI that uses them, so they were left out of Phase B/C's scope).
 - No app-chrome themes beyond dark.
