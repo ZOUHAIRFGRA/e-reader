@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ereader
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ereader_dev_only}
+      POSTGRES_DB: ereader
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      # Host-side 5433 (not the default 5432) so this doesn't collide with a
+      # Postgres already running locally on the VPS or dev machine.
+      - '5433:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ereader']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ereader:${POSTGRES_PASSWORD:-ereader_dev_only}@postgres:5432/ereader
+      # Change this before any real deploy — see README's Phase F section.
+      COOKIE_SECRET: ${COOKIE_SECRET:-dev-only-cookie-secret-change-me-before-deploying}
+      PORT: 3001
+      NODE_ENV: production
+    ports:
+      - '3001:3001'
+
+  # Reverse proxy + automatic TLS — wiring a real domain here is a Phase F
+  # (production hardening) task, not needed for local Phase B verification,
+  # which talks to the `api` service directly on :3001.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+    command: caddy run --config /etc/caddy/Caddyfile
+
+volumes:
+  postgres_data:
+  caddy_data:

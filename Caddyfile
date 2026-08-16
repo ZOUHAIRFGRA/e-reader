@@ -1,0 +1,14 @@
+# Local/Phase B default: plain HTTP on any host, no domain required.
+# Before deploying (Phase F): replace `:80` with your real domain, e.g.
+#
+#   reader.example.com {
+#       reverse_proxy api:3001
+#   }
+#
+# and Caddy will automatically provision and renew a Let's Encrypt cert for
+# it — no other config needed. DNS must already point the domain at this
+# VPS's IP before Caddy can complete that challenge.
+
+:80 {
+	reverse_proxy api:3001
+}

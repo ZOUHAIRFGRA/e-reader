@@ -10,6 +10,8 @@ A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, n
 **Phase 4: Persistent PDF highlight overlays — done and verified working.**
 **Phase 5: Two-page facing (spread) mode for PDF — done and verified working.**
 **Phase A: monorepo restructuring (desktop/core/shared split) — done and verified working.**
+**Phase B: self-hosted backend — auth + metadata sync API — done and verified working.**
+**Phase C (next): file (blob) sync — the actual PDF/EPUB binaries, not just metadata.**
 
 - Library: grid/list view, search, sort, drag-and-drop import, native file picker, continue-reading rail, empty states
 - PDF reader: virtualized continuous-scroll rendering via pdf.js, native text selection via a real pdf.js text layer, auto-hiding immersive chrome, progress bar, optional two-page spread mode (toggle in the top bar, or set as default in Settings) that pairs pages like an open book with the cover shown alone
@@ -20,6 +22,7 @@ A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, n
 - Metadata auto-extracted on import for both formats; real first-page thumbnail covers for PDFs, embedded cover art for EPUBs (gradient placeholder shown only until a real cover lands, or if extraction fails)
 - SQLite database (books, reading_progress, bookmarks, annotations, shelves) via drizzle-orm + better-sqlite3
 - Secure Electron defaults: context isolation, sandboxed preload, no node integration, CSP, `book://`/`cover://` custom protocols (no raw filesystem paths ever cross into the renderer)
+- Self-hosted sync backend (`apps/server`): email/password auth, `/sync/pull` + `/sync/push` for books/progress/bookmarks/annotations. Not wired up to the desktop app yet (that's Phase E) — the API is built and verified standalone first
 
 **Not yet built** (see the phased plan below): themes beyond dark for the app chrome, keyboard shortcuts panel, packaging/installer polish.
 
@@ -68,7 +71,8 @@ apps/
     src/preload/       contextBridge API surface exposed to the renderer as window.api
     src/renderer/src/  Desktop-only shell: App.tsx, router.tsx (createHashRouter), TitleBar/Sidebar chrome,
                         and platformApi.ts — the IPC-backed implementation of the @platform/api seam
-  server/             (Phase B) self-hosted backend — auth + sync API, not built yet
+  server/             Self-hosted sync backend (Fastify + Postgres) — auth + /sync/pull + /sync/push.
+                      Built and verified standalone; not called by the desktop app yet (Phase E)
   web/                (Phase D) PWA client — not built yet
 packages/
   core/               Platform-agnostic library/reader UI — pages, components, hooks, stores. Never imports
@@ -97,8 +101,54 @@ packages/
 - **`electron-vite`'s `externalizeDepsPlugin` reads the *workspace-local* `package.json`, not the repo root's**, to decide which packages stay `require()`'d instead of bundled into the main process. After the monorepo split, `apps/desktop/package.json` needs its own full `dependencies` list (not just the root's) — leaving it empty caused native/CJS packages like `better-sqlite3` to get bundled inline instead of externalized, and Rollup can't safely rewrite their internal `require()` calls, producing a runtime `ReferenceError: require is not defined in ES module scope` (the output `.js` is parsed as ESM because the nearest `package.json` says `"type": "module"`).
 - **Electron infers the app name — and therefore `app.getPath('userData')` — from the nearest `package.json`'s `"name"` field**: after the split, that became the scoped workspace name `@e-reader/desktop`, which silently pointed the app at a brand-new empty `%APPDATA%/@e-reader/desktop` profile instead of the real `%APPDATA%/e-reader` one, making the entire library look wiped. Fixed with an explicit `app.setName('e-reader')` at the top of `apps/desktop/src/main/index.ts`, before any `app.getPath()` call.
 
+## Self-hosted backend (`apps/server`)
+
+A Fastify + Postgres API for account/library sync, meant to run on your own VPS via Docker Compose — not a third-party service.
+
+### Running it locally
+
+```bash
+docker compose up -d postgres          # Postgres only, for local dev against `npm run server:dev`
+npm run server:db:generate             # regenerate drizzle/*.sql after a schema.ts change (already generated once)
+npm run server:create-user -- you@example.com yourpassword   # the only way to create an account — no public signup route
+npm run server:dev                     # tsx watch, applies pending migrations on boot, listens on :3001
+```
+
+Or run the whole stack (Postgres + API + Caddy) in containers:
+
+```bash
+docker compose up -d --build
+```
+
+`DATABASE_URL` and `COOKIE_SECRET` are read from the environment (see `docker-compose.yml` for the container defaults — **change `COOKIE_SECRET` before any real deploy**, it ships with an obviously-fake placeholder).
+
+### Endpoints
+
+| Endpoint | Auth | Notes |
+|---|---|---|
+| `POST /auth/login` | — | `{ email, password }` → sets an httpOnly session cookie. Rate-limited (10/min). |
+| `POST /auth/logout` | session cookie | Destroys the session server-side and clears the cookie. |
+| `GET /auth/me` | session cookie | Returns the current user, or 401. |
+| `GET /sync/pull?since=<epoch-ms>` | session cookie | Rows across books/progress/bookmarks/annotations changed since `since` (omit or `0` for a full sync), plus a `serverTime` the client should store as its next cursor. |
+| `POST /sync/push` | session cookie | `{ books?, progress?, bookmarks?, annotations? }` — upserts each row; returns per-row `inserted`/`updated`/`skipped_stale`. |
+
+There is deliberately no `/auth/signup` endpoint — this is a personal/small-household server, not a multi-tenant product, so an open registration route on a public HTTPS port would be attack surface with no upside. Accounts are created with `npm run server:create-user`.
+
+### Design decisions
+
+- **No client wiring yet**: this phase built and verified the API standalone (curl + a full local Postgres, then rebuilt in the real Docker image and re-verified against the same data) — the desktop app doesn't call it yet. That's Phase E.
+- **Session cookies, not JWT**: an opaque token in a `sessions` table, checked on every request, httpOnly + `sameSite: lax`. Simpler to reason about and revoke than JWT+refresh-token rotation, and at personal scale there's no meaningful cost to the extra DB lookup per request.
+- **Last-write-wins by `updatedAt`**, per row, inside a transaction: `POST /sync/push` reads each row's current state before deciding to insert/update/skip — not a single conditional `ON CONFLICT` clause. Slightly more round trips, much easier to verify correct; fine at the row volumes a personal library actually produces (dozens to low hundreds per push, not a high-concurrency hot path). Documented as a real simplification versus a CRDT — good enough for one user across a handful of devices, not a multi-writer product.
+- **Soft-delete tombstones, not a delete endpoint**: syncable rows carry a `deletedAt` column instead. `POST /sync/push` treats "delete" as just another upsert with `deletedAt` set, and `GET /sync/pull` returns those rows like any other change so other devices know to remove them locally. Keeps push a single uniform path per table instead of a parallel delete API.
+- **Client-generated ids are reused as-is server-side** (`books.id`, `bookmarks.id`, `annotations.id` are the same nanoids the desktop app already generates locally) — no id-remapping layer between client and server rows.
+- **bcryptjs over a native-binding hasher**: pure JS, zero Docker build/cross-compile concerns — the same reasoning that favored `better-sqlite3`'s N-API prebuilds over rebuilding native modules earlier in this project, just resolved the other direction (avoid the native dependency entirely, since nothing here needs its speed).
+- **Built with `tsup`/esbuild instead of raw `tsc` for production**, specifically to avoid Node's strict ESM resolver requiring explicit `.js` extensions on every relative import (`moduleResolution: "NodeNext"`) — bundling sidesteps that constraint entirely and matches the Vite/esbuild-family tooling already used elsewhere in this project. `tsc --noEmit` (via `npm run typecheck -w @e-reader/server`) still gates correctness; it just isn't what produces the runtime artifact.
+- **`apps/server/Dockerfile` builds from repo root as its context**, copying in only `apps/server` + `packages/shared` (not `apps/desktop`/`apps/web`) — `npm ci` only installs what those two workspaces actually need, so the API image never pulls in Electron, pdf.js, or any other desktop-only dependency.
+
 ## Known limitations / next steps
 
+- The sync backend exists and is verified standalone, but nothing calls it yet — no client (desktop or otherwise) pushes or pulls. Book *files* (the actual PDF/EPUB binaries) also aren't synced at all yet, only metadata/progress/bookmarks/annotations — that's Phase C.
+- `shelves`/`book_shelves` aren't part of the sync schema yet (the desktop app's local shelves tables predate any UI that uses them, so they were left out of Phase B's scope).
 - No app-chrome themes beyond dark.
 - No cMap/standard-fonts bundling yet, so some CJK or Type1-font PDFs may render blank text (the pages themselves render fine).
 - No packaged installer has been produced yet — `npm run build:win` should work but hasn't been run end-to-end.
