@@ -244,10 +244,26 @@ Changing `COOKIE_SECRET` after a real deploy invalidates every existing session 
 - **Restore**: `gunzip -c backups/postgres-<ts>.sql.gz | docker compose exec -T postgres psql -U ereader ereader` for the database; `docker compose exec -T api tar xzf - -C /data/blobs < backups/blobs-<ts>.tar.gz` for blob storage. Not scripted (a restore is a rare, deliberate manual action, not something worth automating the same way a nightly backup is).
 - **`restart: unless-stopped`** was already set on all three services from Phase B — confirmed appropriate here too: the stack comes back on its own after a VPS reboot without also fighting a manual `docker compose down`.
 
+### Deploying via Dokploy
+
+The backend is live at `https://api.e-reader.fouiguira.com`, deployed through [Dokploy](https://dokploy.com) (a self-hosted Heroku/Coolify-style PaaS) rather than by hand — Dokploy runs its own Traefik as the single TLS-terminating reverse proxy for everything on the box, which is exactly why `docker-compose.dokploy.yml` exists as a separate file: no Caddy service, no host-published ports, nothing fighting Dokploy's proxy for `:80`/`:443`. Concretely, the Dokploy compose app is configured with:
+
+- **Source**: this GitHub repo, branch `master`, auto-deploy on push
+- **Compose path**: `docker-compose.dokploy.yml`
+- **Environment variables** (set in Dokploy's UI, not in a committed `.env`): `POSTGRES_PASSWORD`, `COOKIE_SECRET`, `WEB_ORIGIN` — same three as above
+- **Domain**: `api.e-reader.fouiguira.com` → the `api` service, container port `3001`, HTTPS on
+
+**The PWA web client** (`apps/web`) deploys the same way but as its own separate Dokploy app, since it's a static build rather than part of the backend's compose stack:
+
+- **`apps/web/Dockerfile`**: multi-stage — builds with `npm run build -w @e-reader/web` in a `node:22-alpine` stage (pulling in `packages/core` + `packages/shared` as source, same pattern as `apps/server/Dockerfile`), then serves the static output from `nginx:1.27-alpine`. Verified locally: the image builds, nginx serves `index.html`/`manifest.webmanifest`/`sw.js` with `200`s, and the built JS bundle actually contains the baked-in API URL (confirmed by grepping the output bundle for it).
+- **`apps/web/nginx.conf`**: `/assets/*` (Vite's content-hashed output) gets `Cache-Control: immutable` for a year; `index.html` and `sw.js` are explicitly `no-cache`, since those are exactly the two files a deployed update needs a returning visitor to re-fetch — caching the service worker itself would defeat its own job of delivering updates. A `try_files … /index.html` fallback exists defensively, though the app's `createHashRouter` means the browser only ever requests real server paths for `/` and static assets in practice — routing itself never leaves the URL fragment.
+- **`VITE_API_URL` is a Docker build ARG, not a runtime environment variable** — Vite inlines `VITE_*` variables into the built JS at build time, so in Dokploy this has to go under the app's **Build Args**, not its regular Environment Variables (a value set the normal way would be invisible to the build and silently fall back to the same-origin default in `apps/web/src/lib/config.ts`). Set it to the API's real URL, e.g. `https://api.e-reader.fouiguira.com`.
+- **Domain**: assign it to this app's container port `80` (nginx) — e.g. `https://e-reader.fouiguira.com` or similar. Once that domain is decided, `WEB_ORIGIN` on the *API* app needs to be updated to match, or the web client's login will fail with a CORS error despite the API itself being perfectly healthy.
+
 ## Known limitations / next steps
 
 - Desktop can't yet discover/download books that only exist on another device (see above) — it can only sync progress/bookmarks/annotations/metadata for books it already has locally, and deletes only propagate one direction (web → desktop, not the reverse). Both need desktop-side soft-delete support and blob download to close.
-- No actual VPS deployment has happened yet — the Docker Compose stack, Caddy proxying, `.env` handling, and the backup script are all built and verified locally, but nobody has run this on a real machine with a real domain pointed at it yet.
+- The backend is live in production (via Dokploy, see above) and confirmed healthy; the PWA web client's Dockerfile is built and verified locally but not deployed yet — it needs its own Dokploy app plus `WEB_ORIGIN` updated on the API once its domain is chosen.
 - No uptime monitoring and no broad API rate limiting (only `/auth/login` is rate-limited) — reasonable next hardening steps, not built this phase.
 - Restore from backup is a documented manual procedure, not a script — deliberately, since it's a rare, high-stakes action better done deliberately than automated.
 - Web import has no real metadata extraction (title = filename) and doesn't generate covers (see above).
