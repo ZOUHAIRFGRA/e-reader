@@ -1,5 +1,16 @@
 @import 'tailwindcss';
 
+/* Tailwind v4's automatic content detection scans outward from wherever the
+   build tool's root is (apps/desktop or apps/web, depending which app is
+   being built) — it never reaches this file's own package (packages/core),
+   a workspace sibling rather than a descendant. Any class used only inside
+   packages/core/src (not coincidentally duplicated in one of the ~5 files
+   each app keeps locally, like App.tsx/Sidebar.tsx) silently generates no
+   CSS at all: not overridden, just never emitted. `@source` paths resolve
+   relative to this file, not the build root, so this reaches the whole
+   package regardless of which app is doing the building. */
+@source '../**/*.{ts,tsx}';
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {

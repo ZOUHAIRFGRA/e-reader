@@ -14,7 +14,7 @@ A modern, beautiful, distraction-free ebook reader. Started as a local-first Ele
 **Phase C: file (blob) sync — done and verified working.**
 **Phase D: PWA web client — done and verified working.**
 **Phase E: desktop sync integration — done and verified working.**
-**Phase F (next): production hardening & VPS deploy.**
+**Phase F: production hardening — Docker Compose/Caddy verified together, `.env` handling, tested backup script — done. Actual VPS deployment with a real domain hasn't happened yet.**
 
 - Library: grid/list view, search, sort, drag-and-drop import, native file picker, continue-reading rail, empty states
 - PDF reader: virtualized continuous-scroll rendering via pdf.js, native text selection via a real pdf.js text layer, auto-hiding immersive chrome, progress bar, optional two-page spread mode (toggle in the top bar, or set as default in Settings) that pairs pages like an open book with the cover shown alone
@@ -106,6 +106,7 @@ packages/
 - **PDF spread mode groups pages into virtualizer rows, not individual pages**: when `viewMode === 'spread'`, `PdfReader` builds a `rows: number[][]` array — the cover (page 1) alone, then `[1,2]`, `[3,4]`, … — and the `@tanstack/react-virtual` virtualizer is keyed on row count instead of page count, with row height as the max of its 1–2 pages' rendered heights. A `pageToRow` map translates page-indexed state (saved position, bookmarks, highlight navigation) to the right row to scroll to, since those all still track absolute page index, not row index.
 - **`electron-vite`'s `externalizeDepsPlugin` reads the *workspace-local* `package.json`, not the repo root's**, to decide which packages stay `require()`'d instead of bundled into the main process. After the monorepo split, `apps/desktop/package.json` needs its own full `dependencies` list (not just the root's) — leaving it empty caused native/CJS packages like `better-sqlite3` to get bundled inline instead of externalized, and Rollup can't safely rewrite their internal `require()` calls, producing a runtime `ReferenceError: require is not defined in ES module scope` (the output `.js` is parsed as ESM because the nearest `package.json` says `"type": "module"`).
 - **Electron infers the app name — and therefore `app.getPath('userData')` — from the nearest `package.json`'s `"name"` field**: after the split, that became the scoped workspace name `@e-reader/desktop`, which silently pointed the app at a brand-new empty `%APPDATA%/@e-reader/desktop` profile instead of the real `%APPDATA%/e-reader` one, making the entire library look wiped. Fixed with an explicit `app.setName('e-reader')` at the top of `apps/desktop/src/main/index.ts`, before any `app.getPath()` call.
+- **Tailwind v4's automatic content detection scans outward from the build tool's own root — `apps/desktop` or `apps/web`, whichever is building — and never reaches `packages/core`**, a workspace *sibling*, not a descendant. This sat latent through Phase A: classes used only in `packages/core` files, and not coincidentally duplicated in one of the handful of files each app keeps locally (`App.tsx`, `Sidebar.tsx`, …), generated *no CSS at all* — not overridden, just never emitted — while classes that happened to also appear in those local files worked fine, which is what made this so easy to miss. Surfaced later as book covers rendering at raw image size (or collapsing to nothing) instead of the intended fixed card size. Fixed with a single `@source '../**/*.{ts,tsx}';` in `packages/core/src/styles/globals.css` — `@source` paths resolve relative to the file that declares them, not the build root, so this one line fixes both apps at once since they both `@import` the same physical file.
 
 ## Self-hosted backend (`apps/server`)
 
@@ -126,7 +127,7 @@ Or run the whole stack (Postgres + API + Caddy) in containers:
 docker compose up -d --build
 ```
 
-`DATABASE_URL` and `COOKIE_SECRET` are read from the environment (see `docker-compose.yml` for the container defaults — **change `COOKIE_SECRET` before any real deploy**, it ships with an obviously-fake placeholder).
+Every secret (`POSTGRES_PASSWORD`, `COOKIE_SECRET`, `WEB_ORIGIN`) has a dev-only fallback baked into `docker-compose.yml`, so this works with zero setup locally. See `.env.example` for what each one does and how to generate real values — that's the only file you need to fill in before deploying (copy it to `.env`, which is gitignored).
 
 ### Endpoints
 
@@ -208,10 +209,47 @@ Desktop's SQLite schema has no soft-delete/tombstone columns (`bookmarksRepo.rem
 
 Tested against the real Postgres-backed API from within the actual Electron app (via `window.api.auth.login`/`window.api.sync.now`, driven through `webContents.executeJavaScript`, the same methodology used throughout this project): login succeeded and persisted, a push of desktop's real local library — 6 books, 4 progress rows, 1 bookmark, 11 annotations, all genuine data from earlier phases' testing, not fixtures — landed correctly server-side (confirmed independently via curl), and a title change pushed from curl (simulating another device) correctly applied on the next `sync.now()` while the book's real local `fileName`/`fileSize` stayed untouched. The Settings page's new Account & sync section was confirmed rendering and functional via screenshot.
 
+## Production hardening & deploy (`docker-compose.yml`, `Caddyfile`)
+
+Everything through Phase E was verified against `localhost` — the API directly on `:3001`, never through Caddy. This phase closes that gap and hardens the compose stack for actually running on a VPS.
+
+### Environment variables
+
+Copy `.env.example` to `.env` (gitignored) and fill in real values — `docker-compose.yml` auto-loads it, nothing else to wire up:
+
+| Variable | Purpose | Generate with |
+|---|---|---|
+| `POSTGRES_PASSWORD` | Postgres password | `openssl rand -base64 24` |
+| `COOKIE_SECRET` | Signs session cookies (must be ≥32 chars) | `openssl rand -base64 32` |
+| `WEB_ORIGIN` | CORS allowlist for the web client's origin(s), comma-separated | your real PWA URL, e.g. `https://reader.example.com` |
+
+Changing `COOKIE_SECRET` after a real deploy invalidates every existing session — treat it like a password, not a config toggle you flip casually.
+
+### What changed for production
+
+- **`postgres` and `api` are now bound to `127.0.0.1` only** (`127.0.0.1:5433:5432`, `127.0.0.1:3001:3001`), not `0.0.0.0`. Caddy is the only service meant to be reachable from the public internet; reaching the API directly on `:3001` from outside the VPS would skip TLS entirely. Both are still reachable from the VPS itself, or over SSH port-forwarding, for debugging.
+- **Caddy was actually verified this phase**, not just configured — `docker compose up -d --build` brings up all three services together, and both `/health` and a full login → `/auth/me` round-trip were confirmed working *through* Caddy on `:80`, not just hitting `api` directly like every prior phase's testing did.
+- **Real domain + TLS**: edit `Caddyfile`, replacing `:80` with your actual domain:
+  ```
+  reader.example.com {
+      reverse_proxy api:3001
+  }
+  ```
+  DNS must already point the domain at the VPS's IP before Caddy can complete its Let's Encrypt HTTP challenge; once it does, Caddy provisions and renews the cert automatically — no other config needed.
+- **Backups**: `scripts/backup.sh` dumps Postgres and archives the blob volume via `docker compose exec` against the running containers (so it doesn't need to know the compose project's volume-naming prefix). Tested against this project's real containers — produces a valid `pg_dump` and a tarball with the correct sharded blob directory structure. Run nightly via cron:
+  ```
+  0 3 * * * /path/to/e-reader/scripts/backup.sh >> /var/log/ereader-backup.log 2>&1
+  ```
+  This only writes to a local directory (`./backups` by default) — that's the raw material for a backup, not the backup itself. Copy `$BACKUP_DIR` somewhere off the VPS (rsync to another host, a cheap object-storage bucket) — a backup that dies with the VPS it's backing up isn't one.
+- **Restore**: `gunzip -c backups/postgres-<ts>.sql.gz | docker compose exec -T postgres psql -U ereader ereader` for the database; `docker compose exec -T api tar xzf - -C /data/blobs < backups/blobs-<ts>.tar.gz` for blob storage. Not scripted (a restore is a rare, deliberate manual action, not something worth automating the same way a nightly backup is).
+- **`restart: unless-stopped`** was already set on all three services from Phase B — confirmed appropriate here too: the stack comes back on its own after a VPS reboot without also fighting a manual `docker compose down`.
+
 ## Known limitations / next steps
 
 - Desktop can't yet discover/download books that only exist on another device (see above) — it can only sync progress/bookmarks/annotations/metadata for books it already has locally, and deletes only propagate one direction (web → desktop, not the reverse). Both need desktop-side soft-delete support and blob download to close.
-- No production deploy exists yet — everything so far has been verified against `localhost`. That's Phase F.
+- No actual VPS deployment has happened yet — the Docker Compose stack, Caddy proxying, `.env` handling, and the backup script are all built and verified locally, but nobody has run this on a real machine with a real domain pointed at it yet.
+- No uptime monitoring and no broad API rate limiting (only `/auth/login` is rate-limited) — reasonable next hardening steps, not built this phase.
+- Restore from backup is a documented manual procedure, not a script — deliberately, since it's a rare, high-stakes action better done deliberately than automated.
 - Web import has no real metadata extraction (title = filename) and doesn't generate covers (see above).
 - `push()` sends every local row on every sync rather than tracking dirty rows — correct, not maximally efficient (see above).
 - No blob garbage collection (see above) — orphaned blobs from deleted books just sit on disk.
