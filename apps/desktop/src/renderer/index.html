@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- CSP is applied via response headers in src/main/window/mainWindow.ts, not here:
+         electron-vite's dev server injects inline bootstrap scripts (React refresh, HMR)
+         that a meta-tag CSP without 'unsafe-inline' would block, leaving a blank window. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>e-reader</title>
+    <script>
+      // Pre-paint theme application to avoid a flash of the wrong theme.
+      try {
+        var t = localStorage.getItem('ereader-theme')
+        if (t === 'light') document.documentElement.classList.remove('dark')
+        else document.documentElement.classList.add('dark')
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>

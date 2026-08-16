@@ -1,0 +1,99 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Source Serif 4', ui-serif, Georgia, serif;
+
+  --color-bg: oklch(0.16 0.01 260);
+  --color-bg-elevated: oklch(0.2 0.012 260);
+  --color-border: oklch(0.28 0.012 260);
+  --color-fg: oklch(0.93 0.005 260);
+  --color-fg-muted: oklch(0.68 0.01 260);
+  --color-accent: oklch(0.72 0.14 55);
+  --color-accent-fg: oklch(0.16 0.01 260);
+}
+
+:root {
+  color-scheme: light;
+  --color-bg: oklch(0.98 0.003 260);
+  --color-bg-elevated: oklch(1 0 0);
+  --color-border: oklch(0.9 0.005 260);
+  --color-fg: oklch(0.2 0.01 260);
+  --color-fg-muted: oklch(0.45 0.01 260);
+  --color-accent: oklch(0.6 0.15 55);
+  --color-accent-fg: oklch(0.99 0 0);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --color-bg: oklch(0.16 0.01 260);
+  --color-bg-elevated: oklch(0.2 0.012 260);
+  --color-border: oklch(0.28 0.012 260);
+  --color-fg: oklch(0.93 0.005 260);
+  --color-fg-muted: oklch(0.68 0.01 260);
+  --color-accent: oklch(0.72 0.14 55);
+  --color-accent-fg: oklch(0.16 0.01 260);
+}
+
+/* Reader page themes (independent of app chrome theme) */
+:root.reader-sepia {
+  --reader-bg: oklch(0.93 0.02 80);
+  --reader-fg: oklch(0.28 0.03 60);
+}
+:root.reader-night {
+  --reader-bg: oklch(0.08 0 0);
+  --reader-fg: oklch(0.75 0.01 260);
+}
+:root.reader-light,
+:root:not(.reader-sepia):not(.reader-night) {
+  --reader-bg: oklch(1 0 0);
+  --reader-fg: oklch(0.2 0 0);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+* {
+  border-color: var(--color-border);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

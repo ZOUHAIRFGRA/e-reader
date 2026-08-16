@@ -1,0 +1,106 @@
+# e-reader
+
+A modern, beautiful, distraction-free desktop ebook reader. Local-first, free, no accounts, no ads.
+
+## Status
+
+**Phase 1: Library + PDF reader — done and verified working.**
+**Phase 2: EPUB reader — done and verified working.**
+**Phase 3: Bookmarks + highlights/notes — done and verified working.**
+**Phase 4: Persistent PDF highlight overlays — done and verified working.**
+**Phase 5: Two-page facing (spread) mode for PDF — done and verified working.**
+**Phase A: monorepo restructuring (desktop/core/shared split) — done and verified working.**
+
+- Library: grid/list view, search, sort, drag-and-drop import, native file picker, continue-reading rail, empty states
+- PDF reader: virtualized continuous-scroll rendering via pdf.js, native text selection via a real pdf.js text layer, auto-hiding immersive chrome, progress bar, optional two-page spread mode (toggle in the top bar, or set as default in Settings) that pairs pages like an open book with the cover shown alone
+- EPUB reader: epub.js paginated rendition with spread support, theme (light/sepia/night) and typography (font size/family/line-height/margin/justify) controls from Settings, table-of-contents panel
+- Bookmarks: add-at-current-position button and a bookmarks panel (navigate/delete) shared across both formats — PDF bookmarks store a page index, EPUB bookmarks store a CFI
+- Highlights & notes: select text in either format to get a floating color-picker toolbar (highlight or attach a note); a shared panel lists everything with navigate/delete. EPUB highlights render as real inline overlays (re-applied on every page render); PDF highlights draw as persistent colored overlays too, positioned from normalized quad rects captured at selection time so they stay aligned across zoom/resize
+- Reading position is saved on every page change/relocation and restored on reopen — page + scroll offset for PDF, CFI (with href/percent fallback) for EPUB
+- Metadata auto-extracted on import for both formats; real first-page thumbnail covers for PDFs, embedded cover art for EPUBs (gradient placeholder shown only until a real cover lands, or if extraction fails)
+- SQLite database (books, reading_progress, bookmarks, annotations, shelves) via drizzle-orm + better-sqlite3
+- Secure Electron defaults: context isolation, sandboxed preload, no node integration, CSP, `book://`/`cover://` custom protocols (no raw filesystem paths ever cross into the renderer)
+
+**Not yet built** (see the phased plan below): themes beyond dark for the app chrome, keyboard shortcuts panel, packaging/installer polish.
+
+## Requirements
+
+- Node.js **22.13+** (or 24 LTS, recommended — matches Electron's bundled runtime and avoids the `pdfjs-dist` engine warning)
+- Windows: Visual Studio Build Tools with the Windows SDK, only needed if `better-sqlite3`'s prebuilt N-API binary doesn't match your platform/arch (it ships prebuilds for win32/darwin/linux x64+arm64, so this is rarely needed)
+
+## Setup
+
+```bash
+npm install
+npm run dev
+```
+
+There is no `postinstall` native rebuild step — `better-sqlite3` v13 ships N-API prebuilt binaries that work across Node/Electron versions without recompiling, so none is needed for normal development.
+
+### Windows SDK note
+
+If you ever do need to rebuild a native module on Windows and hit `MSB8036: Windows SDK version ... was not found`, your registry has an SDK version registered that isn't actually installed. Either install the matching SDK via Visual Studio Installer, or force the build to target whichever SDK version *is* present by adding to the module's `binding.gyp`:
+
+```json
+"target_defaults": { "msvs_windows_target_platform_version": "10.0.XXXXX.0" }
+```
+
+## Scripts
+
+Run from the repo root — they delegate to the `@e-reader/desktop` workspace via `npm run <script> -w @e-reader/desktop`:
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Start the desktop app in development mode (hot reload) |
+| `npm run build` | Type-check and build the desktop app for production |
+| `npm run build:win` | Build + package a Windows installer (NSIS + portable) |
+| `npm run typecheck` | Type-check the desktop app's main, preload, and renderer (renderer typecheck also covers `packages/core` and `packages/shared`, since they're compiled as source into it) |
+| `npm run db:generate` | Generate a drizzle migration from schema changes (schema is currently applied via hand-written bootstrap SQL in `apps/desktop/src/main/db/migrate.ts`, not generated migrations) |
+
+## Architecture
+
+This is an npm workspaces monorepo — one shared UI core, consumed today by the Electron desktop app and eventually by a PWA web client too:
+
+```
+apps/
+  desktop/            Electron client — the only app that exists so far
+    src/main/         Window, DB, file import, IPC handlers, book://+cover:// protocols
+    src/preload/       contextBridge API surface exposed to the renderer as window.api
+    src/renderer/src/  Desktop-only shell: App.tsx, router.tsx (createHashRouter), TitleBar/Sidebar chrome,
+                        and platformApi.ts — the IPC-backed implementation of the @platform/api seam
+  server/             (Phase B) self-hosted backend — auth + sync API, not built yet
+  web/                (Phase D) PWA client — not built yet
+packages/
+  core/               Platform-agnostic library/reader UI — pages, components, hooks, stores. Never imports
+                       Electron or browser-only APIs directly; reaches the host platform only through @platform/api
+  shared/             Types and IPC/sync contracts imported by every app and package (Book, Annotation,
+                       ProgressPayload, EReaderApi, ipc-channels, …)
+```
+
+- **The `@platform/api` seam**: `packages/core` code imports `{ api, unwrap }` from the bare specifier `@platform/api` everywhere it needs to talk to the host platform — never a concrete path. Each app's bundler resolves that specifier differently via `resolve.alias` (see `apps/desktop/electron.vite.config.ts`): desktop points it at `apps/desktop/src/renderer/src/lib/platformApi.ts` (`window.api`, IPC-backed, unchanged from before the restructure). A future web client will point the same specifier at a `fetch()`+IndexedDB-backed implementation — no `packages/core` code changes when that lands, since it only ever sees the interface (`EReaderApi` in `packages/shared/src/types/api.ts`), not which platform implements it. `packages/core` and `packages/shared` have no build step — every app compiles them as source directly, the same way electron-vite already did for `@renderer`/`@shared` before the split.
+- **IPC contract**: every channel lives in `packages/shared/src/ipc-channels.ts`; the full typed API shape is `EReaderApi` in `packages/shared/src/types/api.ts`. Preload only exposes this fixed surface — no generic `invoke(channel, …)` passthrough.
+- **Security**: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`. Renderer never receives a filesystem path — `book:get`/`book:getUrl` returns a `book://<id>` URL that main resolves through the database.
+- **Data location**: `%APPDATA%/e-reader` by default (portable mode via `--data-dir=<path>` flag, `EREADER_DATA_DIR` env var, or a writable `data/` folder next to the executable).
+- **PDF rendering**: `pdfjs-dist`, virtualized with `@tanstack/react-virtual` so only visible pages render to canvas; render tasks are cancelled on scroll/unmount to avoid pdf.js's classic overlapping-render flicker.
+- **PDFs are loaded as bytes, not streamed from `book://`**: pdf.js only uses its `fetch()`-based network stream for `http`/`https`/`blob`/`data` URLs — for any other scheme (including our privileged `book://`) it silently falls back to an `XMLHttpRequest`-based stream, which Chromium then blocks under CORS with no way to allow it via privileged-scheme registration. So both the reader and the cover generator pull the whole file via `book:getBytes` (already needed for EPUB) and hand pdf.js an in-memory `Uint8Array` instead. This trades the plan's original HTTP-Range partial-loading for correctness; revisit if very large PDFs need it.
+- **PDF covers are rendered client-side**: main has no `<canvas>`, so on import it emits `cover:needed`; the renderer (already running pdf.js) renders page 1 to an offscreen canvas, encodes WebP, and uploads the bytes back via `library:saveCover`.
+- **EPUB loading**: also via `book:getBytes` (an `ArrayBuffer`, not a URL) — epub.js's own URL-loading path fights with custom Electron protocols the same way pdf.js's does. `ePub(arrayBuffer)` → `book.renderTo(element, { flow: 'paginated', spread: 'auto' })`.
+- **EPUB position tracking**: `rendition.on('relocated', ...)` gives the CFI, spine href, and (once `book.locations.generate()` finishes in the background) a percent. Restoring wraps `rendition.display(cfi)` in try/catch with an href fallback, since a CFI from a re-imported or edited file can throw rather than just fail to resolve.
+- **EPUB chrome auto-hide**: epub.js renders into an iframe per spine item, so the reader's global keydown listener never sees page-turn keys from inside it — `EpubReader` also attaches `rendition.on('keyup', …)` directly.
+- **Bookmarks work across two different position models via one trigger**: the toolbar button doesn't know page/CFI details for either format — it just bumps `bookmarkRequestId` in the reader store. `PdfReader` and `EpubReader` each watch that counter and add a bookmark using whatever position data they already track locally (current page for PDF, latest relocated CFI for EPUB). `BookmarksPanel` itself is a dumb, format-agnostic list; each reader supplies its own `onNavigate`.
+- **`ReaderPage` clears `book`/`progress` state on every `bookId` change, not just the reader store**: leaving the previous book's data in place until the new fetch resolves meant the *previous* format's reader briefly rendered under the *new* book's id — e.g. navigating from a PDF to an EPUB could add a page-indexed bookmark to the EPUB's row before `EpubReader` ever mounted. A ref-tracked "is this fetch still current" guard also drops a stale response if the user navigates again before it resolves.
+- **PDF text selection needs a real text layer**: `PdfPage` renders pdf.js's `TextLayer` (positioned via its `setLayerDimensions` helper and the `.textLayer` rules from `pdfjs-dist/web/pdf_viewer.css`) absolutely over the canvas — invisible text spans that make native browser selection, and therefore highlighting, possible. Without it there's nothing for `window.getSelection()` to select.
+- **EPUB selection happens inside an iframe**: `rendition.on('selected', (cfiRange, contents) => …)` gives the CFI directly, but `contents.window.getSelection()` is needed for the text and `contents.document.defaultView.frameElement.getBoundingClientRect()` to translate the in-iframe selection rect into page coordinates for the floating toolbar.
+- **EPUB highlights are re-applied on every `rendered` event**: epub.js's `rendition.annotations.highlight()` overlays are per-view and vanish on each page turn/reflow, so `EpubReader` replays every saved highlight each time a section renders rather than once on mount.
+- **PDF highlight overlays are normalized quad rects, not pixel coordinates**: `PdfReader`'s `handleMouseUp` captures `range.getClientRects()` for the selection, converts each to a fraction (0–1) of the page container's own bounding box, and stores that array as `pdfRects` on the annotation (`pdf_rects_json` column). `PdfPage` re-expands those fractions against its own current rendered size, so overlays stay pixel-aligned across zoom, container resize, and reload without ever storing absolute coordinates.
+- **PDF spread mode groups pages into virtualizer rows, not individual pages**: when `viewMode === 'spread'`, `PdfReader` builds a `rows: number[][]` array — the cover (page 1) alone, then `[1,2]`, `[3,4]`, … — and the `@tanstack/react-virtual` virtualizer is keyed on row count instead of page count, with row height as the max of its 1–2 pages' rendered heights. A `pageToRow` map translates page-indexed state (saved position, bookmarks, highlight navigation) to the right row to scroll to, since those all still track absolute page index, not row index.
+- **`electron-vite`'s `externalizeDepsPlugin` reads the *workspace-local* `package.json`, not the repo root's**, to decide which packages stay `require()`'d instead of bundled into the main process. After the monorepo split, `apps/desktop/package.json` needs its own full `dependencies` list (not just the root's) — leaving it empty caused native/CJS packages like `better-sqlite3` to get bundled inline instead of externalized, and Rollup can't safely rewrite their internal `require()` calls, producing a runtime `ReferenceError: require is not defined in ES module scope` (the output `.js` is parsed as ESM because the nearest `package.json` says `"type": "module"`).
+- **Electron infers the app name — and therefore `app.getPath('userData')` — from the nearest `package.json`'s `"name"` field**: after the split, that became the scoped workspace name `@e-reader/desktop`, which silently pointed the app at a brand-new empty `%APPDATA%/@e-reader/desktop` profile instead of the real `%APPDATA%/e-reader` one, making the entire library look wiped. Fixed with an explicit `app.setName('e-reader')` at the top of `apps/desktop/src/main/index.ts`, before any `app.getPath()` call.
+
+## Known limitations / next steps
+
+- No app-chrome themes beyond dark.
+- No cMap/standard-fonts bundling yet, so some CJK or Type1-font PDFs may render blank text (the pages themselves render fine).
+- No packaged installer has been produced yet — `npm run build:win` should work but hasn't been run end-to-end.
+- Whole-file loading (see above) means a very large PDF or EPUB is held fully in memory rather than range-streamed; fine up to at least a few hundred MB, worth revisiting for gigabyte-scale scanned books.
+- EPUB `book.locations.generate()` runs in the background after the rendition mounts; percent-based progress is approximate (falls back to the current spine-relative percentage) until it finishes.

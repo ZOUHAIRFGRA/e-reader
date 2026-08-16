@@ -1,0 +1,7 @@
+{
+  "name": "@e-reader/core",
+  "version": "0.1.0",
+  "description": "Shared library/reader UI, hooks, and stores — platform-agnostic, consumed as source. Talks to the host platform only through the @platform/api seam.",
+  "private": true,
+  "type": "module"
+}
