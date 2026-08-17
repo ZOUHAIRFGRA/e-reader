@@ -3,7 +3,7 @@ import { getDb, type WebBookRow } from './db'
 import { writeBookFile } from './opfs'
 import { sha256Hex } from './config'
 import { push } from './sync'
-import { importProgressBus, importFinishedBus, libraryChangedBus } from './eventBuses'
+import { importProgressBus, importFinishedBus, libraryChangedBus, coverNeededBus } from './eventBuses'
 
 export { importProgressBus, importFinishedBus, libraryChangedBus }
 
@@ -29,7 +29,7 @@ function titleFromFileName(name: string): string {
   return name.replace(/\.(pdf|epub)$/i, '')
 }
 
-async function importSingleFile(file: File): Promise<void> {
+async function importSingleFile(file: File): Promise<{ bookId: string; needsCover: boolean }> {
   const buf = await file.arrayBuffer()
   const hash = await sha256Hex(buf)
   const format = file.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf'
@@ -76,6 +76,12 @@ async function importSingleFile(file: File): Promise<void> {
     isFinished: false,
     updatedAt: now
   })
+
+  // EPUB covers are extracted from embedded metadata at import time (not
+  // built for the web importer yet); PDFs have no such metadata, so their
+  // first-page thumbnail is rendered async via useCoverGenerator, same as
+  // desktop.
+  return { bookId: book.id, needsCover: format === 'pdf' }
 }
 
 function importFiles(files: File[]): { jobId: string } {
@@ -86,7 +92,8 @@ function importFiles(files: File[]): { jobId: string } {
     for (const file of files) {
       importProgressBus.emit({ jobId, done, total: files.length, currentFile: file.name })
       try {
-        await importSingleFile(file)
+        const { bookId, needsCover } = await importSingleFile(file)
+        if (needsCover) coverNeededBus.emit({ bookId })
       } catch (err) {
         failed.push({ file: file.name, reason: err instanceof Error ? err.message : String(err) })
       }

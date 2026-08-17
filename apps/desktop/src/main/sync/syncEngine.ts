@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm'
+import { readFile } from 'node:fs/promises'
 import { getDb } from '../db/client'
 import { books, readingProgress, bookmarks, annotations } from '../db/schema'
 import { authFetch } from './httpClient'
@@ -248,8 +249,33 @@ async function pull(): Promise<number> {
   return applied
 }
 
+/** Uploads any local book file whose blob the server doesn't have yet, so other devices can download it. Metadata syncs eagerly via push(); the bytes only sync here, lazily and per-device. */
+async function uploadMissingBlobs(): Promise<number> {
+  const db = getDb()
+  const rows = db.select({ filePath: books.filePath, fileHash: books.fileHash }).from(books).all()
+  let uploaded = 0
+  for (const row of rows) {
+    try {
+      const head = await authFetch(`/blobs/${row.fileHash}`, { method: 'HEAD' })
+      if (head.ok || head.status !== 404) continue
+      const bytes = await readFile(row.filePath)
+      const put = await authFetch(`/blobs/${row.fileHash}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes
+      })
+      if (put.ok) uploaded++
+    } catch {
+      // Best-effort: a missing/unreadable local file or a transient network
+      // error shouldn't abort the rest of the sync — it retries next cycle.
+    }
+  }
+  return uploaded
+}
+
 export async function syncNow(): Promise<SyncSummary> {
   const pulled = await pull()
   const pushed = await push()
-  return { pushed, pulled }
+  const blobsUploaded = await uploadMissingBlobs()
+  return { pushed, pulled, blobsUploaded }
 }

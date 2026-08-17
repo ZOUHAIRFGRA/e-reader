@@ -4,6 +4,7 @@ import { Toaster } from 'sonner'
 import { Sidebar, MobileNavBar } from './components/Sidebar'
 import { LoginPage } from './pages/LoginPage'
 import { useSettingsStore } from '@core/stores/useSettingsStore'
+import { useCoverGenerator } from '@core/hooks/useCoverGenerator'
 import { unwrap, api } from '@platform/api'
 import { syncNow } from './lib/sync'
 
@@ -14,6 +15,8 @@ export default function App(): React.JSX.Element {
   const isReading = location.pathname.startsWith('/read/')
 
   const [authState, setAuthState] = useState<'checking' | 'out' | 'in'>('checking')
+
+  useCoverGenerator()
 
   useEffect(() => {
     void unwrap(api.auth.getStatus()).then((status) => setAuthState(status.email ? 'in' : 'out'))
@@ -42,7 +45,7 @@ export default function App(): React.JSX.Element {
 
   if (isReading) {
     return (
-      <div className="h-screen w-screen overflow-hidden bg-[var(--color-bg)] text-[var(--color-fg)]">
+      <div className="h-screen w-screen overflow-hidden bg-[var(--color-bg)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--color-fg)]">
         <Outlet />
         <Toaster theme="dark" position="bottom-right" />
       </div>
@@ -50,7 +53,7 @@ export default function App(): React.JSX.Element {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--color-bg)] text-[var(--color-fg)]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--color-bg)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-[var(--color-fg)]">
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="min-w-0 flex-1 overflow-y-auto">

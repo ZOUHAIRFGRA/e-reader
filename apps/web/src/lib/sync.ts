@@ -1,6 +1,7 @@
 import { API_URL } from './config'
 import { getDb, getSyncCursor, setSyncCursor, type WebBookRow, type WebBookmarkRow, type WebAnnotationRow } from './db'
-import { libraryChangedBus } from './eventBuses'
+import { libraryChangedBus, coverNeededBus } from './eventBuses'
+import { readBookFile } from './opfs'
 import type { ReadingProgress } from '@shared/types/progress'
 import type {
   SyncBookRow,
@@ -248,6 +249,18 @@ export async function pull(): Promise<number> {
   // an import) happened to trigger useLibraryStore's refresh. libraryChanged
   // is the same event import/delete/update already use to do this.
   if (applied > 0) libraryChangedBus.emit()
+
+  // Cover bytes never sync — only the hasCover flag does. A PDF pulled from
+  // another device where cover generation already succeeded there needs its
+  // own thumbnail rendered locally once; gated on hasCover so this doesn't
+  // hammer books whose cover generation is expected to fail (e.g. encrypted
+  // PDFs) on every pull.
+  for (const w of response.books) {
+    if (w.deletedAt || w.format !== 'pdf' || !w.hasCover) continue
+    const existingCover = await db.get('covers', w.id)
+    if (!existingCover) coverNeededBus.emit({ bookId: w.id })
+  }
+
   return applied
 }
 
@@ -274,8 +287,36 @@ export async function push(): Promise<number> {
   )
 }
 
-export async function syncNow(): Promise<{ pushed: number; pulled: number }> {
+/** Uploads any local (OPFS) book file whose blob the server doesn't have yet, so other devices can download it. Metadata syncs eagerly via push(); the bytes only sync here, lazily and per-device. */
+async function uploadMissingBlobs(): Promise<number> {
+  const db = await getDb()
+  const books = await db.getAll('books')
+  let uploaded = 0
+  for (const book of books) {
+    if (book.deletedAt) continue
+    try {
+      const head = await fetch(`${API_URL}/blobs/${book.fileHash}`, { method: 'HEAD', credentials: 'include' })
+      if (head.ok || head.status !== 404) continue
+      const bytes = await readBookFile(book.id)
+      if (!bytes) continue
+      const put = await fetch(`${API_URL}/blobs/${book.fileHash}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes
+      })
+      if (put.ok) uploaded++
+    } catch {
+      // Best-effort: a missing local file or a transient network error
+      // shouldn't abort the rest of the sync — it retries next cycle.
+    }
+  }
+  return uploaded
+}
+
+export async function syncNow(): Promise<{ pushed: number; pulled: number; blobsUploaded: number }> {
   const pulled = await pull()
   const pushed = await push()
-  return { pushed, pulled }
+  const blobsUploaded = await uploadMissingBlobs()
+  return { pushed, pulled, blobsUploaded }
 }

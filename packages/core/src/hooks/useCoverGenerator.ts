@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { pdfjs } from '@core/lib/pdfWorker'
+import { pdfjs, PDF_CMAP_URL, PDF_STANDARD_FONT_DATA_URL, PDF_WASM_URL } from '@core/lib/pdfWorker'
 import { unwrap, api } from '@platform/api'
 
 const COVER_WIDTH = 400
@@ -23,7 +23,13 @@ async function generateCover(bookId: string): Promise<void> {
     // a `book://` URL silently falls back to XHR, which Chromium then blocks
     // under CORS. Loading bytes over IPC sidesteps that entirely.
     const bytes = await unwrap(api.book.getBytes(bookId))
-    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes) })
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(bytes),
+      cMapUrl: PDF_CMAP_URL,
+      cMapPacked: true,
+      standardFontDataUrl: PDF_STANDARD_FONT_DATA_URL,
+      wasmUrl: PDF_WASM_URL
+    })
     const doc = await loadingTask.promise
     try {
       const page = await doc.getPage(1)

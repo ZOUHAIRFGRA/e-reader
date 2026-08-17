@@ -119,4 +119,5 @@ export interface SyncAuthStatus {
 export interface SyncSummary {
   pushed: number
   pulled: number
+  blobsUploaded: number
 }

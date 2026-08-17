@@ -4,9 +4,10 @@ import { readBookFile, writeBookFile, deleteBookFile } from './opfs'
 import { API_URL } from './config'
 import { push, syncNow } from './sync'
 import { createEventBus } from './eventBus'
+import { coverNeededBus } from './eventBuses'
 import * as importer from './importBook'
 import type { IpcResult, EReaderApi, AppInfo } from '@shared/types/api'
-import type { Book, BookWithProgress, LibraryQuery, LibraryListResult, CoverNeededEvent } from '@shared/types/book'
+import type { Book, BookWithProgress, LibraryQuery, LibraryListResult } from '@shared/types/book'
 import type { Settings } from '@shared/types/settings'
 import { DEFAULT_SETTINGS } from '@shared/types/settings'
 import type { AuthUser, SyncAuthStatus } from '@shared/types/sync'
@@ -33,7 +34,24 @@ function stripInternal(row: WebBookRow): Book {
 
 const settingsChangedBus = createEventBus<Settings>()
 const fullscreenChangedBus = createEventBus<boolean>()
-const coverNeededBus = createEventBus<CoverNeededEvent>()
+
+// coverUrl is never persisted in IndexedDB — object URLs don't survive a
+// reload, and synced books have no cover bytes locally until generated/
+// downloaded — so it's resolved fresh from the 'covers' blob store on every
+// read instead. One object URL is cached per book to avoid leaking a new
+// one on every list() call.
+const coverUrlCache = new Map<string, string>()
+
+async function resolveCoverUrl(db: Awaited<ReturnType<typeof getDb>>, book: WebBookRow): Promise<string | null> {
+  if (!book.hasCover) return null
+  const cached = coverUrlCache.get(book.id)
+  if (cached) return cached
+  const blob = await db.get('covers', book.id)
+  if (!blob) return null
+  const url = URL.createObjectURL(blob)
+  coverUrlCache.set(book.id, url)
+  return url
+}
 
 if (typeof document !== 'undefined') {
   document.addEventListener('fullscreenchange', () => {
@@ -48,12 +66,15 @@ export const api: EReaderApi = {
       const [bookRows, progressRows] = await Promise.all([db.getAll('books'), db.getAll('progress')])
       const progressByBook = new Map(progressRows.map((p) => [p.bookId, p]))
 
-      let items: BookWithProgress[] = bookRows
-        .filter((b) => !b.deletedAt && !b.isArchived)
-        .map((b) => {
-          const p = progressByBook.get(b.id)
-          return { ...stripInternal(b), progressPercent: p?.percent ?? 0, isFinished: p?.isFinished ?? false }
-        })
+      let items: BookWithProgress[] = await Promise.all(
+        bookRows
+          .filter((b) => !b.deletedAt && !b.isArchived)
+          .map(async (b) => {
+            const p = progressByBook.get(b.id)
+            const coverUrl = await resolveCoverUrl(db, b)
+            return { ...stripInternal(b), coverUrl, progressPercent: p?.percent ?? 0, isFinished: p?.isFinished ?? false }
+          })
+      )
 
       if (query.search) {
         const q = query.search.toLowerCase()
@@ -122,7 +143,9 @@ export const api: EReaderApi = {
       const mime = ext.toLowerCase() === 'png' ? 'image/png' : 'image/webp'
       await db.put('covers', new Blob([bytes], { type: mime }), bookId)
       const book = await db.get('books', bookId)
-      if (book) await db.put('books', { ...book, hasCover: true, coverUrl: URL.createObjectURL(new Blob([bytes], { type: mime })) })
+      if (book) await db.put('books', { ...book, hasCover: true })
+      coverUrlCache.delete(bookId)
+      importer.libraryChangedBus.emit()
       return ok(null)
     },
 
@@ -144,7 +167,8 @@ export const api: EReaderApi = {
       const db = await getDb()
       const [book, progress] = await Promise.all([db.get('books', bookId), db.get('progress', bookId)])
       if (!book || book.deletedAt) return fail('Book not found')
-      return ok({ ...stripInternal(book), progressPercent: progress?.percent ?? 0, isFinished: progress?.isFinished ?? false })
+      const coverUrl = await resolveCoverUrl(db, book)
+      return ok({ ...stripInternal(book), coverUrl, progressPercent: progress?.percent ?? 0, isFinished: progress?.isFinished ?? false })
     },
 
     async getUrl() {
@@ -211,14 +235,17 @@ export const api: EReaderApi = {
       const db = await getDb()
       const [books, progress] = await Promise.all([db.getAll('books'), db.getAll('progress')])
       const progressByBook = new Map(progress.map((p) => [p.bookId, p]))
-      const items: BookWithProgress[] = books
-        .filter((b) => !b.deletedAt && b.lastOpenedAt != null)
-        .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))
-        .slice(0, limit)
-        .map((b) => {
-          const p = progressByBook.get(b.id)
-          return { ...stripInternal(b), progressPercent: p?.percent ?? 0, isFinished: p?.isFinished ?? false }
-        })
+      const items: BookWithProgress[] = await Promise.all(
+        books
+          .filter((b) => !b.deletedAt && b.lastOpenedAt != null)
+          .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))
+          .slice(0, limit)
+          .map(async (b) => {
+            const p = progressByBook.get(b.id)
+            const coverUrl = await resolveCoverUrl(db, b)
+            return { ...stripInternal(b), coverUrl, progressPercent: p?.percent ?? 0, isFinished: p?.isFinished ?? false }
+          })
+      )
       return ok(items)
     },
 

@@ -11,7 +11,7 @@ export async function authFetch(path: string, init?: RequestInit): Promise<Respo
   const state = getSyncState()
   if (!state.backendUrl) throw new Error('No sync server configured')
   const headers = new Headers(init?.headers)
-  headers.set('Content-Type', 'application/json')
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   if (state.token) headers.set('Cookie', `session=${state.token}`)
   return fetch(`${state.backendUrl}${path}`, { ...init, headers })
 }

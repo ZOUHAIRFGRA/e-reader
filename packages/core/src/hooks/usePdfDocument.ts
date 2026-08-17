@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { pdfjs } from '@core/lib/pdfWorker'
+import { pdfjs, PDF_CMAP_URL, PDF_STANDARD_FONT_DATA_URL, PDF_WASM_URL } from '@core/lib/pdfWorker'
 import { unwrap, api } from '@platform/api'
 
 export interface PdfPageGeometry {
@@ -41,7 +41,13 @@ export function usePdfDocument(bookId: string | null): PdfDocumentState {
     void unwrap(api.book.getBytes(bookId))
       .then((bytes) => {
         if (cancelled) return null
-        loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes) })
+        loadingTask = pdfjs.getDocument({
+          data: new Uint8Array(bytes),
+          cMapUrl: PDF_CMAP_URL,
+          cMapPacked: true,
+          standardFontDataUrl: PDF_STANDARD_FONT_DATA_URL,
+          wasmUrl: PDF_WASM_URL
+        })
         return loadingTask.promise
       })
       .then(async (doc) => {

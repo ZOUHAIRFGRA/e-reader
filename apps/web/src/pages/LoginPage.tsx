@@ -24,7 +24,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }): React.JSX
   }
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-[var(--color-bg)] text-[var(--color-fg)]">
+    <div className="flex h-screen w-screen items-center justify-center bg-[var(--color-bg)] p-[env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)] text-[var(--color-fg)]">
       <form onSubmit={handleSubmit} className="w-full max-w-sm rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-6">
         <h1 className="mb-1 text-lg font-semibold">e-reader</h1>
         <p className="mb-6 text-sm text-[var(--color-fg-muted)]">Sign in to sync your library.</p>
