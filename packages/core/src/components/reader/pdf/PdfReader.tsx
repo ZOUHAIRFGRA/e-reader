@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { usePdfDocument } from '@core/hooks/usePdfDocument'
 import { useDebouncedPersist } from '@core/hooks/useDebouncedPersist'
@@ -27,7 +27,8 @@ export function PdfReader({
   initialPageOffset
 }: PdfReaderProps): React.JSX.Element {
   const { doc, pageGeometries, loading, error } = usePdfDocument(bookId)
-  const containerRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const resizeObserverRef = useRef<ResizeObserver | null>(null)
   const [containerWidth, setContainerWidth] = useState(800)
   const restoredRef = useRef(false)
 
@@ -60,28 +61,30 @@ export function PdfReader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useLayoutEffect(() => {
-    const el = containerRef.current
+  // A plain useEffect(..., []) here would only ever run once, after this
+  // component's very *first* commit — which renders the "Loading…" branch
+  // below (containerRef isn't attached to anything yet) while the PDF
+  // document loads. Since this component never remounts once doc resolves,
+  // that effect would never re-fire to attach to the real scroll container
+  // that appears later, leaving containerWidth stuck at the 800px fallback
+  // forever — pages then render far wider than a narrow viewport. A
+  // callback ref fires exactly when the node actually mounts (or unmounts),
+  // regardless of which render that happens on.
+  const setContainerRef = useCallback((el: HTMLDivElement | null) => {
+    containerRef.current = el
+    resizeObserverRef.current?.disconnect()
+    resizeObserverRef.current = null
     if (!el) return
-    // A ResizeObserver's first callback can land a frame or more after
-    // mount — on some mobile browsers (notably iOS PWAs) late enough that
-    // pages render once at the 800px fallback width first, badly
-    // overflowing a narrow viewport before the real width ever arrives. A
-    // synchronous clientWidth read here means the very first render already
-    // has the right size; the observer still exists below to track resizes.
-    if (el.clientWidth) setContainerWidth(Math.min(el.clientWidth - 48, 1000))
-  }, [])
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
+    setContainerWidth(Math.min(el.clientWidth - 48, 1000))
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width
       if (w) setContainerWidth(Math.min(w - 48, 1000))
     })
     ro.observe(el)
-    return () => ro.disconnect()
+    resizeObserverRef.current = ro
   }, [])
+
+  useEffect(() => () => resizeObserverRef.current?.disconnect(), [])
 
   const isSpread = viewMode === 'spread'
   const pageWidth = isSpread ? (containerWidth - PAGE_GAP) / 2 : containerWidth
@@ -256,7 +259,7 @@ export function PdfReader({
   return (
     <div className="relative h-full w-full">
       <div
-        ref={containerRef}
+        ref={setContainerRef}
         onScroll={handleScroll}
         onMouseUp={handleMouseUp}
         className="h-full overflow-y-auto px-6 py-8"
