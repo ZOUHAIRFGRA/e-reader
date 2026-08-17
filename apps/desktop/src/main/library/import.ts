@@ -76,7 +76,7 @@ async function importOne(filePath: string, appPaths: AppPaths): Promise<ImportOn
   const format = detectFormat(filePath)
   if (!format) throw new Error('Unsupported or corrupt file (not a valid PDF/EPUB)')
 
-  const fileHash = hashFile(filePath)
+  const fileHash = await hashFile(filePath)
   if (booksRepo.findByHash(fileHash)) return { status: 'skipped' }
 
   const destDir = join(appPaths.libraryDir, fileHash.slice(0, 2))

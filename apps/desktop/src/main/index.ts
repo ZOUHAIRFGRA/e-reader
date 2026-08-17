@@ -8,6 +8,7 @@ import { registerAllHandlers } from './ipc/registry'
 import { createMainWindow } from './window/mainWindow'
 import { initSyncStore, getSyncState } from './sync/store'
 import { syncNow } from './sync/syncEngine'
+import { migrateFileHashesIfNeeded } from './library/migrateFileHash'
 
 const SYNC_INTERVAL_MS = 5 * 60 * 1000
 
@@ -32,13 +33,14 @@ if (!gotLock) {
     }
   })
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     electronApp.setAppUserModelId('com.ereader.app')
 
     const appPaths = resolveAppPaths()
     initSettings(appPaths.settingsPath)
     initSyncStore(appPaths.syncStatePath)
     openDb(appPaths.dbPath)
+    await migrateFileHashesIfNeeded()
     registerBookProtocolHandlers(appPaths)
     registerAllHandlers(appPaths)
 

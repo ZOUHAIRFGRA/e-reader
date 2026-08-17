@@ -438,9 +438,6 @@ export const api: EReaderApi = {
     libraryChanged: (cb) => importer.libraryChangedBus.subscribe(cb),
     settingsChanged: (cb) => settingsChangedBus.subscribe(cb),
     fullscreenChanged: (cb) => fullscreenChangedBus.subscribe(cb),
-    // No cover auto-generation on web yet (see useCoverGenerator — not
-    // mounted in apps/web's App.tsx for this reason), so this never fires;
-    // kept as a real subscribe for interface completeness.
     coverNeeded: (cb) => coverNeededBus.subscribe(cb)
   }
 }

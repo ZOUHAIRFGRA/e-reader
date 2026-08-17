@@ -1,32 +1,20 @@
 import { createHash } from 'crypto'
-import { openSync, readSync, closeSync, statSync } from 'fs'
-
-const CHUNK = 1024 * 1024 // 1MB
+import { createReadStream } from 'fs'
 
 /**
- * Fast dedupe key: sha256 of the first + last 1MB plus file size, avoiding a
- * full-file read for large books while still being resistant to false positives.
+ * Full-file sha256 — this is the content-addressing key blob storage, sync
+ * dedup, and web's own sha256Hex() all rely on being byte-for-byte
+ * identical to a plain digest of the whole file. A cheaper partial hash
+ * (size + head/tail chunks) was tried here before sync existed, but the
+ * server's blob upload verifies against a true full-file digest, so
+ * anything else fails every upload for files over a couple MB.
  */
-export function hashFile(filePath: string): string {
-  const size = statSync(filePath).size
-  const fd = openSync(filePath, 'r')
-  try {
+export function hashFile(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
-    hash.update(String(size))
-
-    const head = Buffer.alloc(Math.min(CHUNK, size))
-    readSync(fd, head, 0, head.length, 0)
-    hash.update(head)
-
-    if (size > CHUNK) {
-      const tailStart = Math.max(0, size - CHUNK)
-      const tail = Buffer.alloc(size - tailStart)
-      readSync(fd, tail, 0, tail.length, tailStart)
-      hash.update(tail)
-    }
-
-    return hash.digest('hex')
-  } finally {
-    closeSync(fd)
-  }
+    const stream = createReadStream(filePath)
+    stream.on('data', (chunk: Buffer) => hash.update(chunk))
+    stream.on('end', () => resolve(hash.digest('hex')))
+    stream.on('error', reject)
+  })
 }

@@ -60,6 +60,18 @@ export function PdfReader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useLayoutEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    // A ResizeObserver's first callback can land a frame or more after
+    // mount — on some mobile browsers (notably iOS PWAs) late enough that
+    // pages render once at the 800px fallback width first, badly
+    // overflowing a narrow viewport before the real width ever arrives. A
+    // synchronous clientWidth read here means the very first render already
+    // has the right size; the observer still exists below to track resizes.
+    if (el.clientWidth) setContainerWidth(Math.min(el.clientWidth - 48, 1000))
+  }, [])
+
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
